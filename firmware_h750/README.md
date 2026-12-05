@@ -27,8 +27,9 @@
 powershell -ExecutionPolicy Bypass -File tools\run_gate.ps1
 ```
 
-G1 — сборка release и debug (любое предупреждение — отказ), G2 — `ctest --preset host`, G3 — запись release по DFU с чтением прежнего содержимого flash в `build\prev\`, G4 — `pytest -m regression`, G5 — `pytest -m "stage0 or stage1"` (проверка IWDG записывает отладочную сборку, выполняет `DBG:HANG` и возвращает рабочую). Отложенные тесты (USART1) отмечаются как DEFERRED и ворота не валят. Код возврата 0 — все ворота пройдены. Длительная проверка связи: `python toolssoak.py --hours 12 --log test
-eportsG4 — `pytest -m regression`, G5 — `pytest -m stage0`. Код возврата 0 — все ворота пройдены..7soak_12h.log`. Отдельно: `tools\flash_dfu.ps1 [-Hex …] [-Port COMx]`, `python -m pytest tests/board -m regression`, `cmake --preset host; cmake --build --preset host; ctest --preset host`.
+G1 — сборка release и debug (любое предупреждение — отказ), G2 — `ctest --preset host`, G3 — запись release по DFU с чтением прежнего содержимого flash в `build\prev\`, G4 — `pytest -m regression`, G5 — `pytest -m "stage0 or stage1"` (проверка IWDG записывает отладочную сборку, выполняет `DBG:HANG` и возвращает рабочую). Отложенные тесты (USART1) отмечаются как DEFERRED и ворота не валят. Код возврата 0 — все ворота пройдены.
+
+Длительная проверка связи: `python tools\soak.py --hours 12 --log test/reports/0.11/soak_12h.log`. Отдельно: `tools\flash_dfu.ps1 [-Hex …] [-Port COMx]`, `python -m pytest tests/board -m regression`, `cmake --preset host; cmake --build --preset host; ctest --preset host`.
 
 ## Что делает
 
@@ -87,7 +88,7 @@ eportsG4 — `pytest -m regression`, G5 — `pytest -m stage0`. Код возв�
 
 Копия заводской программы модуля (128 КБ, снята по SWD перед первой записью) в публичный репозиторий не входит.
 
-Обычный способ — по USB без ST-Link и без кнопок: `powershell -ExecutionPolicy Bypass -File toolslash_dfu.ps1` (переводит прибор в DFU, записывает release и проверяет `*IDN?`).
+Обычный способ — по USB без ST-Link и без кнопок: `powershell -ExecutionPolicy Bypass -File tools\flash_dfu.ps1` (переводит прибор в DFU, записывает release и проверяет `*IDN?`).
 
 Вручную, ST-Link по SWD (PA13 SWDIO, PA14 SWCLK, GND), из каталога `firmware_h750`, PowerShell:
 
