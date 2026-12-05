@@ -87,9 +87,7 @@ eportsG4 — `pytest -m regression`, G5 — `pytest -m stage0`. Код возв�
 
 Копия заводской программы модуля (128 КБ, снята по SWD перед первой записью) в публичный репозиторий не входит.
 
-Обычный способ — задачи VS Code (Terminal → Run Task):
-- «Запись по SWD (ST-Link): debug / release» — собрать и записать через ST-Link;
-- «Перевести прибор в DFU (команда по USB)», затем «Запись по USB DFU: release» — без ST-Link и без кнопок.
+Обычный способ — по USB без ST-Link и без кнопок: `powershell -ExecutionPolicy Bypass -File toolslash_dfu.ps1` (переводит прибор в DFU, записывает release и проверяет `*IDN?`).
 
 Вручную, ST-Link по SWD (PA13 SWDIO, PA14 SWCLK, GND), из каталога `firmware_h750`, PowerShell:
 
@@ -124,9 +122,7 @@ python tools\check_ports.py --no-usb --uart COM7
 
 ## Сборка
 
-GCC (Arm GNU Toolchain, `arm-none-eabi-gcc`), CMake ≥ 3.25, Ninja. Рабочее место настраивает `tools\setup_dev.ps1` в корне проекта: находит или ставит инструменты и записывает пути в переменные окружения пользователя `ARM_TOOLCHAIN_DIR`, `HSL_CUBEPROG_BIN`, `HSL_STLINK_GDBSERVER`.
-
-В VS Code (папка проекта — корень `termometr`): Ctrl+Shift+B — сборка debug. Отладка — F5, конфигурация «Отладка: debug» (ST-Link GDB server, расширение Cortex-Debug).
+GCC (Arm GNU Toolchain, `arm-none-eabi-gcc`), CMake ≥ 3.25, Ninja. Путь к компилятору берётся из переменной окружения `ARM_TOOLCHAIN_DIR` или из PATH; путь к STM32CubeProgrammer — из `HSL_CUBEPROG_BIN`.
 
 Из командной строки, каталог `firmware_h750`:
 

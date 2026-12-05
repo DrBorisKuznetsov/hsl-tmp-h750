@@ -21,9 +21,8 @@ A small instrument for multi-day logging of air and surface temperature around a
 | Path | Contents |
 |---|---|
 | `firmware_h750/` | firmware 0.11 (C, HAL, CMake + arm-none-eabi-gcc; Keil project optional), host unit tests, on-board pytest tests, Python tools (`hsl.py`, logging, Allan deviation) |
-| `hardware/kicad_rev0.8_H750/` | KiCad schematic and placement map, board revision 0.8 (perfboard, hand-wired) |
-| `hardware/exports/rev0.8/` | interactive wiring map, pin and placement tables |
-| `docs/` | communication protocol, wiring notes for rev 0.8 |
+| `hardware/kicad_rev0.8_H750/` | KiCad schematic and placement map, board revision 0.8 (perfboard, hand-wired), pinout, signal notes |
+| `docs/PROTOCOL.md` | communication protocol |
 
 Most design notes and code comments are in Russian.
 

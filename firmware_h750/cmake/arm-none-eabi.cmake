@@ -1,7 +1,7 @@
 # Файл компилятора CMake: GNU Arm Embedded (arm-none-eabi-gcc), Cortex-M7 с FPU двойной точности.
 #
 # Каталог bin компилятора берётся (по порядку):
-#   1) из переменной CMake ARM_TOOLCHAIN_DIR (её пишет tools/setup_dev.ps1 в CMakeUserPresets.json);
+#   1) из переменной CMake ARM_TOOLCHAIN_DIR (например, из CMakeUserPresets.json);
 #   2) из переменной окружения ARM_TOOLCHAIN_DIR;
 #   3) из PATH.
 
