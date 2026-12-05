@@ -35,10 +35,6 @@ CMakeUserPresets.json
 Thumbs.db
 desktop.ini
 
-# Local Claude Code settings
-settings.local.json
-.claude/settings.local.json
-
 # Release gate reports: only summary.md is tracked
 firmware_h750/test/reports/**/*
 !firmware_h750/test/reports/**/
