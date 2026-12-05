@@ -41,4 +41,6 @@ Details, toolchain and the release gate are in [firmware_h750/README.md](firmwar
 
 Working prototype, in use for room and bench logging. The ADC input-current correction (`:SENS:CORR`) is experimental and off by default.
 
-ST HAL, CMSIS and USB Device library under `firmware_h750/Drivers` and `firmware_h750/Middlewares` are © STMicroelectronics and keep their own licenses.
+## License
+
+MIT, see [LICENSE](LICENSE): firmware, tools, KiCad design and documentation. ST HAL, CMSIS and USB Device library under `firmware_h750/Drivers` and `firmware_h750/Middlewares` are © STMicroelectronics and keep their own licenses.
