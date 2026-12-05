@@ -34,6 +34,10 @@
 #define LED_MEAS_PIN_NUM  2U
 #define LED_MEAS_PIN    ((uint16_t)(1U << LED_MEAS_PIN_NUM))
 #define LED_MEAS_ACTIVE_HIGH  1
+/* D2 brightness: 1 kHz software PWM on CYCCNT in the main loop, duty in % (100 = no PWM).
+ * PD2 has no timer channel output. */
+#define LED_MEAS_DUTY_PCT     20U
+#define LED_MEAS_PWM_HZ       1000U
 
 void Error_Handler(void);
 

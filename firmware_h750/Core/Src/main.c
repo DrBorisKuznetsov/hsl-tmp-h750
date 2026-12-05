@@ -191,15 +191,6 @@ static void job_done(void)
   job.kind = JOB_NONE;
 }
 
-/* Legacy measurement commands: start = cycle flash (80 ms, at most once per 2 s), end = nothing.
- * The D2 level is driven only by led_logic in the main loop. */
-static void meas_led(int on)
-{
-  if (on) {
-    led_cycle_done(&led, HAL_GetTick());
-  }
-}
-
 static void print_rom(char *buf, size_t sz, const uint8_t *r)
 {
   snprintf(buf, sz, "%02X%02X%02X%02X%02X%02X%02X%02X",
@@ -214,7 +205,6 @@ static void job_adc_step(void)
 {
   int ch = job.ch;
   if (job.phase == 0) {
-    meas_led(1);
     job.idx = (int)eng_seq();
     job.t0 = HAL_GetTick();
     job.phase = 1;
@@ -222,7 +212,6 @@ static void job_adc_step(void)
   }
   if (eng_seq() == (uint32_t)job.idx) {
     if ((HAL_GetTick() - job.t0) > ENG_WAIT_MS) {
-      meas_led(0);
       out(ch, "ERR ADC timeout\r\n");
       job_done();
     }
@@ -247,7 +236,6 @@ static void job_adc_step(void)
       out(ch, "%-3s ERR\r\n", m->name);
     }
   }
-  meas_led(0);
   job_done();
 }
 
@@ -256,7 +244,6 @@ static void job_ntc_step(void)
 {
   int ch = job.ch;
   if (job.phase == 0) {
-    meas_led(1);
     job.idx = (int)eng_seq();
     job.t0 = HAL_GetTick();
     job.phase = 1;
@@ -264,7 +251,6 @@ static void job_ntc_step(void)
   }
   if (eng_seq() == (uint32_t)job.idx) {
     if ((HAL_GetTick() - job.t0) > ENG_WAIT_MS) {
-      meas_led(0);
       out(ch, "ERR ADC timeout\r\n");
       job_done();
     }
@@ -291,7 +277,6 @@ static void job_ntc_step(void)
       out(ch, "%s q=%.7f %s ST=%s\r\n", name, r->q, tail, sm_status_str(r->status));
     }
   }
-  meas_led(0);
   job_done();
 }
 
@@ -299,7 +284,6 @@ static void job_ntc_step(void)
 static void job_ref_step(void)
 {
   if (job.phase == 0) {
-    meas_led(1);
     job.idx = (int)eng_request_ref_long();
     job.t0 = HAL_GetTick();
     job.phase = 1;
@@ -307,13 +291,11 @@ static void job_ref_step(void)
   }
   if (eng_ref_long_seq() != (uint32_t)job.idx) {
     if ((HAL_GetTick() - job.t0) > ENG_WAIT_MS) {
-      meas_led(0);
       out(job.ch, "REF ERR timeout\r\n");
       job_done();
     }
     return;
   }
-  meas_led(0);
   const eng_result_t *r = eng_ref_long();
   if (!r->valid) {
     out(job.ch, "REF ERR\r\n");
@@ -587,7 +569,7 @@ static int scpi_led_get(void)
 
 static void scpi_cycle_done(void)
 {
-  led_cycle_done(&led, HAL_GetTick());
+  /* D2 is a host-activity indicator (flash in handle_line); cycle completion is not shown */
 }
 
 static scpi_env_t scpi_env = {
@@ -650,6 +632,7 @@ int main(void)
   int led_prev = -1;
   uint32_t dfu_t0 = 0;
   uint32_t c_prev = DWT->CYCCNT;
+  const uint32_t led_pwm_period = SystemCoreClock / LED_MEAS_PWM_HZ;   /* CYCCNT cycles */
 
   for (;;) {
     wdg_kick();
@@ -713,9 +696,13 @@ int main(void)
     }
     if (sweep_service(now)) {
       led_prev = -1;                   /* PD1 is driven by PINSWEEP; D2 is rewritten afterwards */
-    } else if (lv != led_prev) {
-      led_prev = lv;
-      led_write_meas(lv);
+    } else {
+      /* D2 brightness: PWM inside the "on" state; indication patterns are unchanged */
+      int pin = lv && led_pwm_level(DWT->CYCCNT % led_pwm_period, led_pwm_period, LED_MEAS_DUTY_PCT);
+      if (pin != led_prev) {
+        led_prev = pin;
+        led_write_meas(pin);
+      }
     }
     led_write_bp(bp);
 
@@ -890,6 +877,9 @@ static void handle_line(char *line, int ch)
   size_t len = strlen(line);
   while (len && (line[len - 1] == ' ' || line[len - 1] == '\t')) {
     line[--len] = '\0';
+  }
+  if (len) {
+    led_activity(&led, HAL_GetTick());       /* D2: flash on every command from the host */
   }
   if (scpi_is_scpi(line)) {
     if (ch == CH_UART) {

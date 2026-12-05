@@ -83,7 +83,7 @@ Long-term link test: `python tools\soak.py --hours 12 --log test/reports/0.11/so
 - **Clocks** (as in the WeAct examples): HSE 25 MHz → PLL1, SYSCLK 240 MHz, HCLK 120 MHz, USB 48 MHz from PLL1Q, VOS2. If the crystal does not start: HSI 64 MHz, USB from HSI48 trimmed by CRS on SOF.
 - **ADC**: ADC1 16 bit, triggered by TIM6, DMA, sampling time 810.5 cycles, offset and linearity calibration at start. Kernel clock HSI 64 MHz / 4. Channels: T1 PA0 INP16, T2 PA1 INP17, T3 PA2 INP14, T4 PA3 INP15, T5 PA4 INP18, REF PA5 INP19. The dividers are fed from the module VREF+, so the ratio does not depend on the supply voltage. VDDA is estimated from VREFINT on ADC3.
 - **REF**: R6 = R7 = 100 kΩ 0.1 %, expected ratio 0.5 ± 0.001.
-- **LEDs**: PE3 (module LED) mirrors the front LED; fast 5 Hz blinking means the crystal did not start. The front MEAS LED (D2) flashes after each measurement cycle.
+- **LEDs**: PE3 (module LED) mirrors the front LED; fast 5 Hz blinking means the crystal did not start. The front LED D2 is a host-activity indicator: a short 50 ms flash on every command received over USB or USART1, dark when the host is silent; brightness is set by a 1 kHz software PWM (`LED_MEAS_DUTY_PCT` in `Core/Inc/main.h`, 20 % by default). Fault, no-link and locate patterns are kept.
 
 ## Service commands
 

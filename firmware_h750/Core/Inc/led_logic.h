@@ -9,12 +9,13 @@
  *   3 IDENT  5 Hz 100/100 ms from activation; returns to AUTO by itself after 30 s
  *   4 POST   on for 300 ms right after start
  *   5 NOLINK USB not configured and no SCPI on USART1: 500/1500 ms
- *   6 MEAS   80 ms after a cycle completes, at most once per 2 s
- *   7 IDLE   AUTO: 50 ms every 4 s (counted from the last cycle flash or the end of POST)
+ *   6 ACT    host activity: 50 ms on every received command (USB CDC or USART1); with a
+ *            continuous command stream at most once per 100 ms (50 ms on / at least 50 ms off)
+ *   7 IDLE   AUTO: off (power is shown by D1 PWR)
  *     OFF    everything off except FATAL (design decision: a "dark rack" must not hide an MCU failure)
  *
  * Four main states for the operator: failure (FATAL/WARN), locate (IDENT), no link
- * (NOLINK), running (MEAS/IDLE).
+ * (NOLINK), activity (ACT), idle (IDLE).
  */
 #ifndef LED_LOGIC_H
 #define LED_LOGIC_H
@@ -23,10 +24,8 @@
 
 #define LED_POST_MS          300U
 #define LED_IDENT_MS         30000U
-#define LED_MEAS_FLASH_MS    80U
-#define LED_MEAS_MIN_GAP_MS  2000U
-#define LED_IDLE_PERIOD_MS   4000U
-#define LED_IDLE_ON_MS       50U
+#define LED_ACT_FLASH_MS     50U
+#define LED_ACT_MIN_GAP_MS   100U
 
 enum {
   LED_ST_FATAL = 1,
@@ -34,7 +33,7 @@ enum {
   LED_ST_IDENT,
   LED_ST_POST,
   LED_ST_NOLINK,
-  LED_ST_MEAS,
+  LED_ST_ACT,
   LED_ST_IDLE,
   LED_ST_DARK,          /* OFF mode */
 };
@@ -51,9 +50,8 @@ typedef struct {
   int      mode;            /* LED_REQ_* */
   uint32_t boot_t;
   uint32_t ident_t0;
-  uint32_t flash_t;         /* start of the last cycle flash */
+  uint32_t flash_t;         /* start of the last activity flash */
   int      flash_valid;
-  uint32_t anchor_t;        /* IDLE pulse reference */
 } led_logic_t;
 
 void led_init(led_logic_t *l, uint32_t now);
@@ -61,8 +59,9 @@ void led_init(led_logic_t *l, uint32_t now);
 void led_set_mode(led_logic_t *l, int mode, uint32_t now);
 /* Current mode with IDENT expiry applied (returns LED_REQ_*) */
 int  led_mode(led_logic_t *l, uint32_t now);
-/* Measurement cycle complete: flash if the previous one was at least LED_MEAS_MIN_GAP_MS ago */
-void led_cycle_done(led_logic_t *l, uint32_t now);
+/* Command received from the host: flash for LED_ACT_FLASH_MS if the previous flash started at
+ * least LED_ACT_MIN_GAP_MS ago (otherwise the command falls into the current flash or the pause after it) */
+void led_activity(led_logic_t *l, uint32_t now);
 /* Highest-priority state (LED_ST_*) */
 int  led_state(led_logic_t *l, uint32_t now);
 /* D2 level: 1 = on */
@@ -81,6 +80,15 @@ int  led_test_parse(const char *line, uint32_t *ms);
 static inline int led_pin_level(int on, int active_high)
 {
   return active_high ? (on != 0) : (on == 0);
+}
+
+/* Software PWM brightness: on at phase (0..period-1) with duty_pct % duty */
+static inline int led_pwm_level(uint32_t phase, uint32_t period, uint32_t duty_pct)
+{
+  if (duty_pct >= 100U) {
+    return 1;
+  }
+  return phase < period / 100U * duty_pct;     /* period is a multiple of 100 (cycles per 1 ms) */
 }
 
 #endif /* LED_LOGIC_H */

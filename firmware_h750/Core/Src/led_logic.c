@@ -16,7 +16,6 @@ void led_init(led_logic_t *l, uint32_t now)
   l->ident_t0 = now;
   l->flash_t = now;
   l->flash_valid = 0;
-  l->anchor_t = now + LED_POST_MS;
 }
 
 void led_set_mode(led_logic_t *l, int mode, uint32_t now)
@@ -27,8 +26,6 @@ void led_set_mode(led_logic_t *l, int mode, uint32_t now)
   l->mode = mode;
   if (mode == LED_REQ_IDENT) {
     l->ident_t0 = now;
-  } else {
-    l->anchor_t = now;          /* after IDENT/OFF the IDLE pulse comes after a full period */
   }
 }
 
@@ -36,17 +33,15 @@ int led_mode(led_logic_t *l, uint32_t now)
 {
   if (l->mode == LED_REQ_IDENT && (uint32_t)(now - l->ident_t0) >= LED_IDENT_MS) {
     l->mode = LED_REQ_AUTO;
-    l->anchor_t = now;
   }
   return l->mode;
 }
 
-void led_cycle_done(led_logic_t *l, uint32_t now)
+void led_activity(led_logic_t *l, uint32_t now)
 {
-  if (!l->flash_valid || (uint32_t)(now - l->flash_t) >= LED_MEAS_MIN_GAP_MS) {
+  if (!l->flash_valid || (uint32_t)(now - l->flash_t) >= LED_ACT_MIN_GAP_MS) {
     l->flash_t = now;
     l->flash_valid = 1;
-    l->anchor_t = now;
   }
 }
 
@@ -71,8 +66,8 @@ int led_state(led_logic_t *l, uint32_t now)
   if (!l->usb_configured && !l->uart_active) {
     return LED_ST_NOLINK;
   }
-  if (l->flash_valid && (uint32_t)(now - l->flash_t) < LED_MEAS_FLASH_MS) {
-    return LED_ST_MEAS;
+  if (l->flash_valid && (uint32_t)(now - l->flash_t) < LED_ACT_FLASH_MS) {
+    return LED_ST_ACT;
   }
   return LED_ST_IDLE;
 }
@@ -93,11 +88,8 @@ int led_level(led_logic_t *l, uint32_t now)
       return 1;
     case LED_ST_NOLINK:
       return (now % 2000U) < 500U;
-    case LED_ST_MEAS:
+    case LED_ST_ACT:
       return 1;
-    case LED_ST_IDLE:
-      t = (uint32_t)(now - l->anchor_t);
-      return t >= LED_IDLE_PERIOD_MS && (t % LED_IDLE_PERIOD_MS) < LED_IDLE_ON_MS;
     default:
       return 0;
   }
@@ -111,7 +103,7 @@ const char *led_state_name(int st)
     case LED_ST_IDENT:  return "IDENT";
     case LED_ST_POST:   return "POST";
     case LED_ST_NOLINK: return "NOLINK";
-    case LED_ST_MEAS:   return "MEAS";
+    case LED_ST_ACT:    return "ACT";
     case LED_ST_IDLE:   return "IDLE";
     case LED_ST_DARK:   return "DARK";
     default:            return "?";

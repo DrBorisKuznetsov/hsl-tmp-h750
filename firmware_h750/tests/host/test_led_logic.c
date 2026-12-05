@@ -1,6 +1,6 @@
 /*
  * Unit tests of the D2 indication logic (led_logic.c): priorities,
- * timing diagrams, IDENT return after 30 s, cycle flash rate limit, time wraparound.
+ * timing diagrams, IDENT return after 30 s, host activity flashes, time wraparound.
  */
 #include "minitest.h"
 #include "led_logic.h"
@@ -28,9 +28,9 @@ static unsigned edges(led_logic_t *l, uint32_t t0, uint32_t len)
   return n;
 }
 
-/* Millisecond run with measurement cycles every period ms starting at first (until t0 + len);
+/* Millisecond run with host commands every period ms starting at first (until last);
  * returns the ms on, *n_edges = number of flashes */
-static unsigned run_cycles(led_logic_t *l, uint32_t t0, uint32_t len, uint32_t first,
+static unsigned run_cmds(led_logic_t *l, uint32_t t0, uint32_t len, uint32_t first,
                            uint32_t period, uint32_t last, unsigned *n_edges)
 {
   unsigned on = 0, n = 0;
@@ -38,7 +38,7 @@ static unsigned run_cycles(led_logic_t *l, uint32_t t0, uint32_t len, uint32_t f
   for (uint32_t i = 0; i < len; i++) {
     uint32_t t = t0 + i;
     if (t >= first && t <= last && (t - first) % period == 0U) {
-      led_cycle_done(l, t);
+      led_activity(l, t);
     }
     int v = led_level(l, t);
     on += (unsigned)v;
@@ -55,18 +55,15 @@ static void ready(led_logic_t *l, uint32_t now)
   l->usb_configured = 1;
 }
 
-MT_TEST(post_then_idle)
+MT_TEST(post_then_dark_idle)
 {
   led_logic_t l;
   ready(&l, 1000);
   MT_ASSERT_EQ_INT(LED_ST_POST, led_state(&l, 1000));
   MT_ASSERT_EQ_INT(300, (int)on_ms(&l, 1000, 300));
   MT_ASSERT_EQ_INT(LED_ST_IDLE, led_state(&l, 1300));
-  /* 50 ms heartbeat 4 s after the end of POST, then every 4 s */
-  MT_ASSERT_EQ_INT(0, (int)on_ms(&l, 1300, 4000));
-  MT_ASSERT_EQ_INT(50, (int)on_ms(&l, 5300, 4000));
-  MT_ASSERT(led_level(&l, 5300) && led_level(&l, 5349) && !led_level(&l, 5350));
-  MT_ASSERT_EQ_INT(5, (int)edges(&l, 5000, 20000));
+  /* no host traffic: D2 stays off (no heartbeat) */
+  MT_ASSERT_EQ_INT(0, (int)on_ms(&l, 1300, 30000));
 }
 
 MT_TEST(post_shown_even_without_link)
@@ -117,12 +114,12 @@ MT_TEST(warning_double_flash)
   MT_ASSERT_EQ_INT(2, (int)edges(&l, 20000, 2000));
   MT_ASSERT(led_level(&l, 20099) && !led_level(&l, 20100) && !led_level(&l, 20249));
   MT_ASSERT(led_level(&l, 20250) && led_level(&l, 20349) && !led_level(&l, 20350));
-  /* above IDENT, POST, NOLINK and the cycle flash */
+  /* above IDENT, POST, NOLINK and the activity flash */
   led_set_mode(&l, LED_REQ_IDENT, 20000);
   MT_ASSERT_EQ_INT(LED_ST_WARN, led_state(&l, 20000));
   l.usb_configured = 0;
   MT_ASSERT_EQ_INT(LED_ST_WARN, led_state(&l, 20000));
-  led_cycle_done(&l, 20000);
+  led_activity(&l, 20000);
   MT_ASSERT_EQ_INT(LED_ST_WARN, led_state(&l, 20010));
   l.warning = 0;
   MT_ASSERT_EQ_INT(LED_ST_IDENT, led_state(&l, 20010));
@@ -137,16 +134,15 @@ MT_TEST(ident_5hz_and_timeout)
   MT_ASSERT_EQ_INT(LED_ST_IDENT, led_state(&l, 5000));
   MT_ASSERT_EQ_INT(500, (int)on_ms(&l, 5000, 1000));
   MT_ASSERT_EQ_INT(5, (int)edges(&l, 5000, 1000));
-  /* above NOLINK and the cycle flash */
+  /* above NOLINK and the activity flash */
   l.usb_configured = 0;
   MT_ASSERT_EQ_INT(LED_ST_IDENT, led_state(&l, 6000));
   l.usb_configured = 1;
   MT_ASSERT_EQ_INT(LED_ST_IDENT, led_state(&l, 34999));
   MT_ASSERT_EQ_INT(LED_REQ_AUTO, led_mode(&l, 35000));
   MT_ASSERT_EQ_INT(LED_ST_IDLE, led_state(&l, 35000));
-  /* after the return the heartbeat comes after a full period */
-  MT_ASSERT_EQ_INT(0, (int)on_ms(&l, 35000, 4000));
-  MT_ASSERT_EQ_INT(50, (int)on_ms(&l, 39000, 4000));
+  /* after the return: off */
+  MT_ASSERT_EQ_INT(0, (int)on_ms(&l, 35000, 8000));
 }
 
 MT_TEST(ident_restart_and_cancel)
@@ -176,46 +172,43 @@ MT_TEST(off_is_dark)
   MT_ASSERT_EQ_INT(0, (int)on_ms(&l, 0, 20000));
   l.warning = 1;
   l.usb_configured = 0;
-  led_cycle_done(&l, 5000);
+  led_activity(&l, 5000);
   MT_ASSERT_EQ_INT(0, (int)on_ms(&l, 0, 20000));
   led_set_mode(&l, LED_REQ_AUTO, 20000);
   MT_ASSERT_EQ_INT(LED_ST_WARN, led_state(&l, 20000));
 }
 
-MT_TEST(meas_flash_80ms_rate_limited)
+MT_TEST(act_flash_50ms_per_command)
 {
   led_logic_t l;
   unsigned e;
   ready(&l, 0);
-  led_cycle_done(&l, 10000);
-  MT_ASSERT_EQ_INT(LED_ST_MEAS, led_state(&l, 10000));
-  MT_ASSERT(led_level(&l, 10079) && !led_level(&l, 10080));
-  /* cycles every 500 ms: at most one flash per 2 s (10.0, 12.0, ... 18.0 s) */
+  led_activity(&l, 10000);
+  MT_ASSERT_EQ_INT(LED_ST_ACT, led_state(&l, 10000));
+  MT_ASSERT(led_level(&l, 10049) && !led_level(&l, 10050));
+  /* polling every 500 ms: a flash for every command */
   ready(&l, 0);
-  MT_ASSERT_EQ_INT(400, (int)run_cycles(&l, 10000, 10000, 10000, 500, 19999, &e));
-  MT_ASSERT_EQ_INT(5, (int)e);
-  /* cycles every 3 s: a flash for each */
+  MT_ASSERT_EQ_INT(20 * 50, (int)run_cmds(&l, 10000, 10000, 10000, 500, 19999, &e));
+  MT_ASSERT_EQ_INT(20, (int)e);
+  /* commands every 150 ms: every one flashes too (1000, 1150, ... 1900) */
   ready(&l, 0);
-  MT_ASSERT_EQ_INT(320, (int)run_cycles(&l, 1000, 12000, 1000, 3000, 12999, &e));
-  MT_ASSERT_EQ_INT(4, (int)e);
-  /* cycles every 1.5 s: 1.0 (flash), 2.5, 4.0 (flash), 5.5, 7.0 (flash) */
+  MT_ASSERT_EQ_INT(7 * 50, (int)run_cmds(&l, 1000, 1000, 1000, 150, 1999, &e));
+  MT_ASSERT_EQ_INT(7, (int)e);
+  /* continuous stream (every ms): 50/50 ms flicker, 10 flashes per second */
   ready(&l, 0);
-  MT_ASSERT_EQ_INT(240, (int)run_cycles(&l, 1000, 7000, 1000, 1500, 7999, &e));
-  MT_ASSERT_EQ_INT(3, (int)e);
+  MT_ASSERT_EQ_INT(500, (int)run_cmds(&l, 1000, 1000, 1000, 1, 1999, &e));
+  MT_ASSERT_EQ_INT(10, (int)e);
 }
 
-MT_TEST(idle_pulse_follows_last_flash)
+MT_TEST(dark_after_traffic)
 {
   led_logic_t l;
   unsigned e;
   ready(&l, 0);
-  /* continuous 2 s cycle: only 80 ms flashes, no 50 ms heartbeat between them */
-  MT_ASSERT_EQ_INT(10 * 80, (int)run_cycles(&l, 2000, 18080, 2000, 2000, 20000, &e));
+  MT_ASSERT_EQ_INT(10 * 50, (int)run_cmds(&l, 2000, 18050, 2000, 2000, 20000, &e));
   MT_ASSERT_EQ_INT(10, (int)e);
-  /* after stopping, heartbeat 4 s after the last flash */
-  MT_ASSERT_EQ_INT(0, (int)on_ms(&l, 20080, 3920));
-  MT_ASSERT(led_level(&l, 24000) && !led_level(&l, 24050));
-  MT_ASSERT(led_level(&l, 28000));
+  /* traffic stopped: D2 off */
+  MT_ASSERT_EQ_INT(0, (int)on_ms(&l, 20050, 20000));
 }
 
 MT_TEST(time_wraparound)
@@ -226,13 +219,13 @@ MT_TEST(time_wraparound)
   MT_ASSERT_EQ_INT(LED_ST_POST, led_state(&l, t0 + 299U));
   MT_ASSERT_EQ_INT(LED_ST_IDLE, led_state(&l, t0 + 300U));
   ready(&m, 0xFFFFF000UL);
-  led_cycle_done(&m, 0xFFFFFFF0UL);
-  MT_ASSERT_EQ_INT(LED_ST_MEAS, led_state(&m, 0x0000003FUL));
+  led_activity(&m, 0xFFFFFFF0UL);
+  MT_ASSERT_EQ_INT(LED_ST_ACT, led_state(&m, 0x00000021UL));
+  MT_ASSERT_EQ_INT(LED_ST_IDLE, led_state(&m, 0x00000022UL));
+  led_activity(&m, 0x00000040UL);             /* < 100 ms after the previous one: no flash */
   MT_ASSERT_EQ_INT(LED_ST_IDLE, led_state(&m, 0x00000040UL));
-  led_cycle_done(&m, 0x00000100UL);           /* < 2 s after the previous one: no flash */
-  MT_ASSERT_EQ_INT(LED_ST_IDLE, led_state(&m, 0x00000100UL));
-  led_cycle_done(&m, 0x000007F0UL);           /* exactly 2 s: flash */
-  MT_ASSERT_EQ_INT(LED_ST_MEAS, led_state(&m, 0x000007F0UL));
+  led_activity(&m, 0x00000054UL);             /* exactly 100 ms: flash */
+  MT_ASSERT_EQ_INT(LED_ST_ACT, led_state(&m, 0x00000054UL));
   ready(&n, 0xFFFF0000UL);
   led_set_mode(&n, LED_REQ_IDENT, 0xFFFFF100UL);
   MT_ASSERT_EQ_INT(LED_REQ_IDENT, led_mode(&n, (uint32_t)(0xFFFFF100U + 29999U)));
@@ -246,6 +239,18 @@ MT_TEST(pin_polarity)
   MT_ASSERT_EQ_INT(0, led_pin_level(1, 0));
   MT_ASSERT_EQ_INT(1, led_pin_level(0, 0));
   MT_ASSERT_EQ_INT(1, led_pin_level(5, 1));
+}
+
+MT_TEST(pwm_duty)
+{
+  unsigned on = 0;
+  for (uint32_t ph = 0; ph < 240000U; ph++) {
+    on += (unsigned)led_pwm_level(ph, 240000U, 20U);
+  }
+  MT_ASSERT_EQ_INT(48000, (int)on);
+  MT_ASSERT(led_pwm_level(0, 240000U, 20U) && !led_pwm_level(47999U + 1U, 240000U, 20U));
+  MT_ASSERT(led_pwm_level(239999U, 240000U, 100U));
+  MT_ASSERT(!led_pwm_level(0, 240000U, 0U));
 }
 
 MT_TEST(state_names)
@@ -286,7 +291,7 @@ MT_TEST(led_test_parse_args)
 
 int main(void)
 {
-  MT_RUN(post_then_idle);
+  MT_RUN(post_then_dark_idle);
   MT_RUN(post_shown_even_without_link);
   MT_RUN(nolink_slow_pulse);
   MT_RUN(fatal_triple_flash);
@@ -294,10 +299,11 @@ int main(void)
   MT_RUN(ident_5hz_and_timeout);
   MT_RUN(ident_restart_and_cancel);
   MT_RUN(off_is_dark);
-  MT_RUN(meas_flash_80ms_rate_limited);
-  MT_RUN(idle_pulse_follows_last_flash);
+  MT_RUN(act_flash_50ms_per_command);
+  MT_RUN(dark_after_traffic);
   MT_RUN(time_wraparound);
   MT_RUN(pin_polarity);
+  MT_RUN(pwm_duty);
   MT_RUN(state_names);
   MT_RUN(led_test_parse_args);
   return MT_REPORT();
