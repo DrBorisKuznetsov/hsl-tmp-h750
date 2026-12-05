@@ -1,0 +1,16 @@
+; STM32H750VB: 128 КБ внутренней flash; данные и стек в DTCM 128 КБ. Keil Arm Compiler 6.
+LR_IROM1 0x08000000 0x00020000 {
+  ER_IROM1 0x08000000 0x00020000 {
+    *(.isr_vector, +First)
+    *(InRoot$$Sections)
+    .ANY (+RO)
+  }
+  RW_IRAM1 0x20000000 0x0001F000 {
+    .ANY (+RW +ZI)
+  }
+  RW_NOINIT +0 UNINIT {
+    *(.bss.noinit)
+  }
+  ARM_LIB_STACK 0x20020000 EMPTY -0x1000 {
+  }
+}

@@ -1,0 +1,78 @@
+{
+  // Пути к инструментам берутся из переменных окружения пользователя,
+  // их выставляет tools/setup_dev.ps1: ARM_TOOLCHAIN_DIR, HSL_CUBEPROG_BIN, HSL_STLINK_GDBSERVER.
+  "version": "2.0.0",
+  "options": { "cwd": "${workspaceFolder}/firmware_h750" },
+  "tasks": [
+    {
+      "label": "Настройка: debug",
+      "type": "process",
+      "command": "cmake",
+      "args": ["--preset", "debug"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Сборка: debug",
+      "type": "process",
+      "command": "cmake",
+      "args": ["--build", "--preset", "debug"],
+      "dependsOn": "Настройка: debug",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "Настройка: release",
+      "type": "process",
+      "command": "cmake",
+      "args": ["--preset", "release"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Сборка: release",
+      "type": "process",
+      "command": "cmake",
+      "args": ["--build", "--preset", "release"],
+      "dependsOn": "Настройка: release",
+      "group": "build",
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "Запись по SWD (ST-Link): debug",
+      "type": "process",
+      "command": "${env:HSL_CUBEPROG_BIN}\\STM32_Programmer_CLI.exe",
+      "args": ["-c", "port=SWD", "freq=4000", "-d", "build/debug/hsl_tmp_h750.hex", "-v", "-rst"],
+      "dependsOn": "Сборка: debug",
+      "problemMatcher": []
+    },
+    {
+      "label": "Запись по SWD (ST-Link): release",
+      "type": "process",
+      "command": "${env:HSL_CUBEPROG_BIN}\\STM32_Programmer_CLI.exe",
+      "args": ["-c", "port=SWD", "freq=4000", "-d", "build/release/hsl_tmp_h750.hex", "-v", "-rst"],
+      "dependsOn": "Сборка: release",
+      "problemMatcher": []
+    },
+    {
+      "label": "Перевести прибор в DFU (команда по USB)",
+      "type": "process",
+      "command": "python",
+      "args": ["tools/hsl.py", "DFU"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Запись по USB DFU: release",
+      "type": "process",
+      "command": "${env:HSL_CUBEPROG_BIN}\\STM32_Programmer_CLI.exe",
+      "args": ["-c", "port=USB1", "-d", "build/release/hsl_tmp_h750.hex", "-v", "-g", "0x08000000"],
+      "dependsOn": "Сборка: release",
+      "problemMatcher": []
+    },
+    {
+      "label": "Проверка портов (check_ports.py)",
+      "type": "process",
+      "command": "python",
+      "args": ["tools/check_ports.py"],
+      "problemMatcher": []
+    }
+  ]
+}

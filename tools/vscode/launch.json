@@ -1,0 +1,34 @@
+{
+  // Отладка через ST-Link GDB server (из STM32CubeIDE или STM32CubeCLT) и расширение Cortex-Debug.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Отладка: debug (запись и запуск до main)",
+      "type": "cortex-debug",
+      "request": "launch",
+      "servertype": "stlink",
+      "cwd": "${workspaceFolder}/firmware_h750",
+      "executable": "${workspaceFolder}/firmware_h750/build/debug/hsl_tmp_h750.elf",
+      "device": "STM32H750VB",
+      "interface": "swd",
+      "serverpath": "${env:HSL_STLINK_GDBSERVER}",
+      "stm32cubeprogrammer": "${env:HSL_CUBEPROG_BIN}",
+      "armToolchainPath": "${env:ARM_TOOLCHAIN_DIR}",
+      "runToEntryPoint": "main",
+      "preLaunchTask": "Сборка: debug"
+    },
+    {
+      "name": "Подключиться к работающему прибору (без записи)",
+      "type": "cortex-debug",
+      "request": "attach",
+      "servertype": "stlink",
+      "cwd": "${workspaceFolder}/firmware_h750",
+      "executable": "${workspaceFolder}/firmware_h750/build/debug/hsl_tmp_h750.elf",
+      "device": "STM32H750VB",
+      "interface": "swd",
+      "serverpath": "${env:HSL_STLINK_GDBSERVER}",
+      "stm32cubeprogrammer": "${env:HSL_CUBEPROG_BIN}",
+      "armToolchainPath": "${env:ARM_TOOLCHAIN_DIR}"
+    }
+  ]
+}

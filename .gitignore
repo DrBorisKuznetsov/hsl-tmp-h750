@@ -1,0 +1,45 @@
+# Результаты сборки
+build/
+out/
+*.o
+*.d
+*.axf
+*.lst
+
+# Keil (старые сборки)
+*.uvguix.*
+*.uvoptx
+RTE/
+Objects/
+Listings/
+
+# KiCad: локальная история, резервные копии, блокировки, автосохранения
+.history/
+*-backups/
+*.kicad_prl
+fp-info-cache
+*.lck
+\#auto_saved_files\#
+_autosave-*
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Локальные настройки и временные файлы
+CMakeUserPresets.json
+.vscode/*.log
+*.tmp
+~$*
+Thumbs.db
+desktop.ini
+
+# Локальные настройки Claude Code
+settings.local.json
+.claude/settings.local.json
+
+# Отчёты ворот (gate): в репозитории только summary.md
+firmware_h750/test/reports/**/*
+!firmware_h750/test/reports/**/
+!firmware_h750/test/reports/**/summary.md

@@ -1,0 +1,115 @@
+# HSL-TMP H750 — прошивка проверки портов (WeAct MiniSTM32H7xx, STM32H750VBT6)
+# Запасной путь; основная сборка — CMake (см. README).
+# Сборка: make            (нужен arm-none-eabi-gcc в PATH)
+# Результат: build/hsl_tmp_h750.elf, .hex, .bin
+
+TARGET   = hsl_tmp_h750
+BUILD    = build
+PREFIX  ?= arm-none-eabi-
+CC       = $(PREFIX)gcc
+AS       = $(PREFIX)gcc -x assembler-with-cpp
+CP       = $(PREFIX)objcopy
+SZ       = $(PREFIX)size
+
+HAL = Drivers/STM32H7xx_HAL_Driver/Src
+USB = Middlewares/ST/STM32_USB_Device_Library
+
+C_SOURCES = \
+  Core/Src/main.c \
+  Core/Src/stm32h7xx_it.c \
+  Core/Src/fault.c \
+  Core/Src/meas.c \
+  Core/Src/adc_engine.c \
+  Core/Src/ds_sched.c \
+  Core/Src/scpi.c \
+  Core/Src/scpi_dev.c \
+  Core/Src/ow.c \
+  Core/Src/dht22.c \
+  Core/Src/sensor_math.c \
+  Core/Src/ringbuf.c \
+  Core/Src/linebuf.c \
+  Core/Src/uart1.c \
+  Core/Src/wdg.c \
+  Core/Src/syscalls.c \
+  Core/Src/system_stm32h7xx.c \
+  USB_DEVICE/usb_device.c \
+  USB_DEVICE/usbd_conf.c \
+  USB_DEVICE/usbd_desc.c \
+  USB_DEVICE/usbd_cdc_if.c \
+  $(HAL)/stm32h7xx_hal.c \
+  $(HAL)/stm32h7xx_hal_cortex.c \
+  $(HAL)/stm32h7xx_hal_rcc.c \
+  $(HAL)/stm32h7xx_hal_rcc_ex.c \
+  $(HAL)/stm32h7xx_hal_gpio.c \
+  $(HAL)/stm32h7xx_hal_pwr.c \
+  $(HAL)/stm32h7xx_hal_pwr_ex.c \
+  $(HAL)/stm32h7xx_hal_flash.c \
+  $(HAL)/stm32h7xx_hal_flash_ex.c \
+  $(HAL)/stm32h7xx_hal_dma.c \
+  $(HAL)/stm32h7xx_hal_dma_ex.c \
+  $(HAL)/stm32h7xx_hal_mdma.c \
+  $(HAL)/stm32h7xx_hal_exti.c \
+  $(HAL)/stm32h7xx_hal_hsem.c \
+  $(HAL)/stm32h7xx_hal_pcd.c \
+  $(HAL)/stm32h7xx_hal_pcd_ex.c \
+  $(HAL)/stm32h7xx_ll_usb.c \
+  $(HAL)/stm32h7xx_hal_adc.c \
+  $(HAL)/stm32h7xx_hal_adc_ex.c \
+  $(USB)/Core/Src/usbd_core.c \
+  $(USB)/Core/Src/usbd_ctlreq.c \
+  $(USB)/Core/Src/usbd_ioreq.c \
+  $(USB)/Class/CDC/Src/usbd_cdc.c
+
+ASM_SOURCES = startup_stm32h750xx.s
+
+C_INCLUDES = \
+  -ICore/Inc \
+  -IUSB_DEVICE \
+  -IDrivers/STM32H7xx_HAL_Driver/Inc \
+  -IDrivers/CMSIS/Device/ST/STM32H7xx/Include \
+  -IDrivers/CMSIS/Include \
+  -I$(USB)/Core/Inc \
+  -I$(USB)/Class/CDC/Inc
+
+MCU     = -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard
+DEFS    = -DUSE_HAL_DRIVER -DSTM32H750xx
+CFLAGS  = $(MCU) $(DEFS) $(C_INCLUDES) -Os -g3 -Wall -std=gnu11 \
+          -ffunction-sections -fdata-sections -MMD -MP
+ASFLAGS = $(MCU) -g
+LDSCRIPT = STM32H750VBTx_FLASH.ld
+LDFLAGS = $(MCU) -specs=nano.specs -specs=nosys.specs -T$(LDSCRIPT) \
+          -Wl,-Map=$(BUILD)/$(TARGET).map,--cref -Wl,--gc-sections \
+          -Wl,--print-memory-usage -Wl,--no-warn-rwx-segments -u _printf_float -lm
+
+OBJECTS  = $(addprefix $(BUILD)/,$(notdir $(C_SOURCES:.c=.o)))
+OBJECTS += $(addprefix $(BUILD)/,$(notdir $(ASM_SOURCES:.s=.o)))
+vpath %.c $(sort $(dir $(C_SOURCES)))
+vpath %.s $(sort $(dir $(ASM_SOURCES)))
+
+all: $(BUILD)/$(TARGET).elf $(BUILD)/$(TARGET).hex $(BUILD)/$(TARGET).bin
+
+$(BUILD)/%.o: %.c Makefile | $(BUILD)
+	$(CC) -c $(CFLAGS) $< -o $@
+
+$(BUILD)/%.o: %.s Makefile | $(BUILD)
+	$(AS) -c $(ASFLAGS) $< -o $@
+
+$(BUILD)/$(TARGET).elf: $(OBJECTS) $(LDSCRIPT)
+	$(CC) $(OBJECTS) $(LDFLAGS) -o $@
+	$(SZ) $@
+
+$(BUILD)/%.hex: $(BUILD)/%.elf
+	$(CP) -O ihex $< $@
+
+$(BUILD)/%.bin: $(BUILD)/%.elf
+	$(CP) -O binary -S $< $@
+
+$(BUILD):
+	mkdir -p $@
+
+clean:
+	rm -rf $(BUILD)
+
+-include $(wildcard $(BUILD)/*.d)
+
+.PHONY: all clean

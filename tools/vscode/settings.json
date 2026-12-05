@@ -1,0 +1,24 @@
+{
+  // Проект CMake лежит в firmware_h750; рабочая папка VS Code — корень репозитория.
+  "cmake.sourceDirectory": "${workspaceFolder}/firmware_h750",
+  "cmake.useCMakePresets": "always",
+  "cmake.configureOnOpen": true,
+  "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+  "C_Cpp.default.compileCommands": "${workspaceFolder}/firmware_h750/build/debug/compile_commands.json",
+  "files.encoding": "utf8",
+  "files.insertFinalNewline": true,
+  "files.trimTrailingWhitespace": true,
+  "[c]": { "editor.tabSize": 2 },
+  "[markdown]": { "files.trimTrailingWhitespace": false },
+  "files.exclude": {
+    "**/.history": true,
+    "**/*-backups": true
+  },
+  "search.exclude": {
+    "**/build": true,
+    "firmware_h750/Drivers": true,
+    "firmware_h750/Middlewares": true,
+    "firmware/Drivers": true,
+    "firmware/Middlewares": true
+  }
+}

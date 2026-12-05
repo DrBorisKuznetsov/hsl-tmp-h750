@@ -1,0 +1,19 @@
+# Служба systemd --user для tools/roomlog.py (многосуточный сбор по помещению).
+# Установка на Гермесе (linger у пользователя включён — служба стартует после перезагрузки):
+# (скрипты копируются в ~/roomlog/bin, чтобы переключение веток в ~/termometr не мешало сбору)
+#   mkdir -p ~/.config/systemd/user ~/roomlog/bin
+#   cp ~/termometr/firmware_h750/tools/roomlog*.py ~/roomlog/bin/
+#   cp ~/termometr/firmware_h750/tools/roomlog.service ~/.config/systemd/user/hsl-roomlog.service
+#   systemctl --user daemon-reload && systemctl --user enable --now hsl-roomlog.service
+# Состояние: systemctl --user status hsl-roomlog; остановка: systemctl --user stop hsl-roomlog
+[Unit]
+Description=HSL-TMP H750 room data logger (~/roomlog)
+
+[Service]
+WorkingDirectory=%h/roomlog
+ExecStart=%h/hsl/bin/python -u %h/roomlog/bin/roomlog.py --dir %h/roomlog --interval 10
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
