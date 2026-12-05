@@ -2,7 +2,7 @@
 
 extern PCD_HandleTypeDef hpcd_USB_OTG_FS;
 
-/* HardFault, MemManage, BusFault, UsageFault — в fault.c */
+/* HardFault, MemManage, BusFault, UsageFault are in fault.c */
 
 void NMI_Handler(void)        { while (1) {} }
 void SVC_Handler(void)        {}

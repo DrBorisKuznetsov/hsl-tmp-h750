@@ -1,11 +1,11 @@
 /*
- * Модульные тесты логики индикации D2 (led_logic.c): приоритеты раздела 7.3 спецификации,
- * временные диаграммы, возврат IDENT через 30 с, ограничение вспышек цикла, перенос времени.
+ * Unit tests of the D2 indication logic (led_logic.c): priorities,
+ * timing diagrams, IDENT return after 30 s, cycle flash rate limit, time wraparound.
  */
 #include "minitest.h"
 #include "led_logic.h"
 
-/* Включённые миллисекунды в [t0, t0 + len) */
+/* Milliseconds on within [t0, t0 + len) */
 static unsigned on_ms(led_logic_t *l, uint32_t t0, uint32_t len)
 {
   unsigned n = 0;
@@ -15,11 +15,11 @@ static unsigned on_ms(led_logic_t *l, uint32_t t0, uint32_t len)
   return n;
 }
 
-/* Число вспышек (фронтов 0 -> 1) в [t0, t0 + len) */
+/* Number of flashes (0 -> 1 edges) within [t0, t0 + len) */
 static unsigned edges(led_logic_t *l, uint32_t t0, uint32_t len)
 {
   unsigned n = 0;
-  int prev = 0;                       /* не смотреть в прошлое: led_mode меняет состояние */
+  int prev = 0;                       /* do not look into the past: led_mode changes state */
   for (uint32_t i = 0; i < len; i++) {
     int v = led_level(l, t0 + i);
     n += (unsigned)(v && !prev);
@@ -28,8 +28,8 @@ static unsigned edges(led_logic_t *l, uint32_t t0, uint32_t len)
   return n;
 }
 
-/* Прогон по миллисекундам с циклами измерения каждые period мс начиная с first (до t0 + len);
- * возвращает включённые мс, в *n_edges — число вспышек */
+/* Millisecond run with measurement cycles every period ms starting at first (until t0 + len);
+ * returns the ms on, *n_edges = number of flashes */
 static unsigned run_cycles(led_logic_t *l, uint32_t t0, uint32_t len, uint32_t first,
                            uint32_t period, uint32_t last, unsigned *n_edges)
 {
@@ -62,7 +62,7 @@ MT_TEST(post_then_idle)
   MT_ASSERT_EQ_INT(LED_ST_POST, led_state(&l, 1000));
   MT_ASSERT_EQ_INT(300, (int)on_ms(&l, 1000, 300));
   MT_ASSERT_EQ_INT(LED_ST_IDLE, led_state(&l, 1300));
-  /* пульс жизни 50 мс через 4 с после конца POST, далее каждые 4 с */
+  /* 50 ms heartbeat 4 s after the end of POST, then every 4 s */
   MT_ASSERT_EQ_INT(0, (int)on_ms(&l, 1300, 4000));
   MT_ASSERT_EQ_INT(50, (int)on_ms(&l, 5300, 4000));
   MT_ASSERT(led_level(&l, 5300) && led_level(&l, 5349) && !led_level(&l, 5350));
@@ -84,7 +84,7 @@ MT_TEST(nolink_slow_pulse)
   MT_ASSERT_EQ_INT(LED_ST_NOLINK, led_state(&l, 10000));
   MT_ASSERT_EQ_INT(500, (int)on_ms(&l, 10000, 2000));
   MT_ASSERT_EQ_INT(5, (int)edges(&l, 10000, 10000));
-  l.uart_active = 1;                         /* управление по USART1 снимает NOLINK */
+  l.uart_active = 1;                         /* control over USART1 clears NOLINK */
   MT_ASSERT_EQ_INT(LED_ST_IDLE, led_state(&l, 10000));
   l.uart_active = 0;
   l.usb_configured = 1;
@@ -101,7 +101,7 @@ MT_TEST(fatal_triple_flash)
   MT_ASSERT_EQ_INT(3, (int)edges(&l, 16000, 1600));
   MT_ASSERT(led_level(&l, 16000) && !led_level(&l, 16100) && led_level(&l, 16200));
   MT_ASSERT(!led_level(&l, 16500) && !led_level(&l, 17599));
-  /* FATAL выше всех, в том числе режима OFF и предупреждения */
+  /* FATAL is above everything, including OFF mode and warning */
   l.warning = 1;
   led_set_mode(&l, LED_REQ_OFF, 16000);
   MT_ASSERT_EQ_INT(LED_ST_FATAL, led_state(&l, 16000));
@@ -117,7 +117,7 @@ MT_TEST(warning_double_flash)
   MT_ASSERT_EQ_INT(2, (int)edges(&l, 20000, 2000));
   MT_ASSERT(led_level(&l, 20099) && !led_level(&l, 20100) && !led_level(&l, 20249));
   MT_ASSERT(led_level(&l, 20250) && led_level(&l, 20349) && !led_level(&l, 20350));
-  /* выше IDENT, POST, NOLINK и вспышки цикла */
+  /* above IDENT, POST, NOLINK and the cycle flash */
   led_set_mode(&l, LED_REQ_IDENT, 20000);
   MT_ASSERT_EQ_INT(LED_ST_WARN, led_state(&l, 20000));
   l.usb_configured = 0;
@@ -137,14 +137,14 @@ MT_TEST(ident_5hz_and_timeout)
   MT_ASSERT_EQ_INT(LED_ST_IDENT, led_state(&l, 5000));
   MT_ASSERT_EQ_INT(500, (int)on_ms(&l, 5000, 1000));
   MT_ASSERT_EQ_INT(5, (int)edges(&l, 5000, 1000));
-  /* выше NOLINK и вспышки цикла */
+  /* above NOLINK and the cycle flash */
   l.usb_configured = 0;
   MT_ASSERT_EQ_INT(LED_ST_IDENT, led_state(&l, 6000));
   l.usb_configured = 1;
   MT_ASSERT_EQ_INT(LED_ST_IDENT, led_state(&l, 34999));
   MT_ASSERT_EQ_INT(LED_REQ_AUTO, led_mode(&l, 35000));
   MT_ASSERT_EQ_INT(LED_ST_IDLE, led_state(&l, 35000));
-  /* после возврата пульс — через полный период */
+  /* after the return the heartbeat comes after a full period */
   MT_ASSERT_EQ_INT(0, (int)on_ms(&l, 35000, 4000));
   MT_ASSERT_EQ_INT(50, (int)on_ms(&l, 39000, 4000));
 }
@@ -154,16 +154,16 @@ MT_TEST(ident_restart_and_cancel)
   led_logic_t l;
   ready(&l, 0);
   led_set_mode(&l, LED_REQ_IDENT, 1000);
-  led_set_mode(&l, LED_REQ_IDENT, 25000);   /* повторная команда — отсчёт заново */
+  led_set_mode(&l, LED_REQ_IDENT, 25000);   /* repeated command restarts the countdown */
   MT_ASSERT_EQ_INT(LED_REQ_IDENT, led_mode(&l, 54999));
   MT_ASSERT_EQ_INT(LED_REQ_AUTO, led_mode(&l, 55000));
   led_set_mode(&l, LED_REQ_IDENT, 60000);
-  led_set_mode(&l, LED_REQ_AUTO, 61000);    /* досрочно по AUTO */
+  led_set_mode(&l, LED_REQ_AUTO, 61000);    /* early by AUTO */
   MT_ASSERT_EQ_INT(LED_ST_IDLE, led_state(&l, 61000));
   led_set_mode(&l, LED_REQ_IDENT, 62000);
-  led_set_mode(&l, LED_REQ_OFF, 63000);     /* или OFF */
+  led_set_mode(&l, LED_REQ_OFF, 63000);     /* or OFF */
   MT_ASSERT_EQ_INT(LED_ST_DARK, led_state(&l, 63000));
-  led_set_mode(&l, 7, 64000);               /* неизвестное значение — AUTO */
+  led_set_mode(&l, 7, 64000);               /* unknown value = AUTO */
   MT_ASSERT_EQ_INT(LED_REQ_AUTO, led_mode(&l, 64000));
 }
 
@@ -172,7 +172,7 @@ MT_TEST(off_is_dark)
   led_logic_t l;
   ready(&l, 0);
   led_set_mode(&l, LED_REQ_OFF, 0);
-  MT_ASSERT_EQ_INT(LED_ST_DARK, led_state(&l, 0));          /* и POST тоже */
+  MT_ASSERT_EQ_INT(LED_ST_DARK, led_state(&l, 0));          /* POST too */
   MT_ASSERT_EQ_INT(0, (int)on_ms(&l, 0, 20000));
   l.warning = 1;
   l.usb_configured = 0;
@@ -190,15 +190,15 @@ MT_TEST(meas_flash_80ms_rate_limited)
   led_cycle_done(&l, 10000);
   MT_ASSERT_EQ_INT(LED_ST_MEAS, led_state(&l, 10000));
   MT_ASSERT(led_level(&l, 10079) && !led_level(&l, 10080));
-  /* циклы каждые 500 мс: вспышка не чаще раза в 2 с (10.0, 12.0, ... 18.0 с) */
+  /* cycles every 500 ms: at most one flash per 2 s (10.0, 12.0, ... 18.0 s) */
   ready(&l, 0);
   MT_ASSERT_EQ_INT(400, (int)run_cycles(&l, 10000, 10000, 10000, 500, 19999, &e));
   MT_ASSERT_EQ_INT(5, (int)e);
-  /* циклы каждые 3 с: вспышка на каждый */
+  /* cycles every 3 s: a flash for each */
   ready(&l, 0);
   MT_ASSERT_EQ_INT(320, (int)run_cycles(&l, 1000, 12000, 1000, 3000, 12999, &e));
   MT_ASSERT_EQ_INT(4, (int)e);
-  /* циклы каждые 1.5 с: 1.0 (вспышка), 2.5, 4.0 (вспышка), 5.5, 7.0 (вспышка) */
+  /* cycles every 1.5 s: 1.0 (flash), 2.5, 4.0 (flash), 5.5, 7.0 (flash) */
   ready(&l, 0);
   MT_ASSERT_EQ_INT(240, (int)run_cycles(&l, 1000, 7000, 1000, 1500, 7999, &e));
   MT_ASSERT_EQ_INT(3, (int)e);
@@ -209,10 +209,10 @@ MT_TEST(idle_pulse_follows_last_flash)
   led_logic_t l;
   unsigned e;
   ready(&l, 0);
-  /* непрерывный цикл 2 с: только вспышки 80 мс, без пульса 50 мс между ними */
+  /* continuous 2 s cycle: only 80 ms flashes, no 50 ms heartbeat between them */
   MT_ASSERT_EQ_INT(10 * 80, (int)run_cycles(&l, 2000, 18080, 2000, 2000, 20000, &e));
   MT_ASSERT_EQ_INT(10, (int)e);
-  /* после остановки — пульс через 4 с от последней вспышки */
+  /* after stopping, heartbeat 4 s after the last flash */
   MT_ASSERT_EQ_INT(0, (int)on_ms(&l, 20080, 3920));
   MT_ASSERT(led_level(&l, 24000) && !led_level(&l, 24050));
   MT_ASSERT(led_level(&l, 28000));
@@ -229,9 +229,9 @@ MT_TEST(time_wraparound)
   led_cycle_done(&m, 0xFFFFFFF0UL);
   MT_ASSERT_EQ_INT(LED_ST_MEAS, led_state(&m, 0x0000003FUL));
   MT_ASSERT_EQ_INT(LED_ST_IDLE, led_state(&m, 0x00000040UL));
-  led_cycle_done(&m, 0x00000100UL);           /* < 2 с после прошлой — без вспышки */
+  led_cycle_done(&m, 0x00000100UL);           /* < 2 s after the previous one: no flash */
   MT_ASSERT_EQ_INT(LED_ST_IDLE, led_state(&m, 0x00000100UL));
-  led_cycle_done(&m, 0x000007F0UL);           /* ровно 2 с — вспышка */
+  led_cycle_done(&m, 0x000007F0UL);           /* exactly 2 s: flash */
   MT_ASSERT_EQ_INT(LED_ST_MEAS, led_state(&m, 0x000007F0UL));
   ready(&n, 0xFFFF0000UL);
   led_set_mode(&n, LED_REQ_IDENT, 0xFFFFF100UL);

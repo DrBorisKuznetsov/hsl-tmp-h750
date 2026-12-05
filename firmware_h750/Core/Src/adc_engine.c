@@ -1,24 +1,24 @@
 /*
- * Измерительный движок ADC1 + TIM6 + DMA1 Stream1 и внутренние каналы ADC3
- * (см. adc_engine.h).
+ * Measurement engine ADC1 + TIM6 + DMA1 Stream1 and the ADC3 internal channels
+ * (see adc_engine.h).
  *
- * Одно окно канала:
- *   1. ADC1 остановлен (ADSTART = 0), выбирается канал и время выборки
- *      (HAL_ADC_ConfigChannel), передискретизация — CFGR2 (OVSR = ratio - 1, сдвиг 0,
- *      ROVSE; TROVS = 0: один запуск даёт всю серию).
- *   2. TIM6: PSC = 0, ARR = ticks_per_sample - 1, TRGO по переполнению; счёт остановлен.
- *   3. DMA (32 бит): ENG_DISCARD результатов в disc_buf (фаза 1), ADSTART, запуск TIM6.
- *   4. Конец фазы 1 (прерывание DMA TC): метка t0 = CYCCNT, DMA сразу перенастраивается
- *      на samples результатов в win_buf (фаза 2). Запросы АЦП идут непрерывно (DMNGT = 11),
- *      период запуска 130..156 мкс, перенастройка — около 1 мкс.
- *   5. Конец фазы 2: t1 = CYCCNT, TIM6 стоп, ADSTP. Длина окна = t1 - t0: между концом
- *      запуска D и концом запуска D + N ровно N периодов таймера.
- *   6. eng_poll() считает среднее, СКО, средние по периодам сети и физические величины.
- * Если прерывания были запрещены, перенастройка DMA опаздывает: окно всё равно состоит из
- * N подряд идущих запусков, а неточная метка времени отмечается в счётчике late.
+ * One channel window:
+ *   1. ADC1 is stopped (ADSTART = 0), channel and sampling time are selected
+ *      (HAL_ADC_ConfigChannel), oversampling via CFGR2 (OVSR = ratio - 1, shift 0,
+ *      ROVSE; TROVS = 0: one trigger gives the whole burst).
+ *   2. TIM6: PSC = 0, ARR = ticks_per_sample - 1, TRGO on update; counter stopped.
+ *   3. DMA (32 bit): ENG_DISCARD results into disc_buf (phase 1), ADSTART, TIM6 start.
+ *   4. End of phase 1 (DMA TC interrupt): stamp t0 = CYCCNT, DMA is immediately reprogrammed
+ *      for `samples` results into win_buf (phase 2). ADC requests run continuously (DMNGT = 11),
+ *      trigger period 130..156 µs, reprogramming takes about 1 µs.
+ *   5. End of phase 2: t1 = CYCCNT, TIM6 stop, ADSTP. Window length = t1 - t0: between the end
+ *      of trigger D and the end of trigger D + N there are exactly N timer periods.
+ *   6. eng_poll() computes the mean, SD, per-mains-period means and physical values.
+ * If interrupts were disabled, the DMA reprogramming is late: the window still consists of
+ * N consecutive triggers, and the inaccurate timestamp is counted in `late`.
  *
- * Калибровка между циклами (ADC1 и ADC3 выключены): ADCAL со смещением и линейностью
- * (16384 такта АЦП, около 2 мс при 8 МГц), ожидание — шагами основного цикла.
+ * Calibration between cycles (ADC1 and ADC3 disabled): ADCAL with offset and linearity
+ * (16384 ADC clocks, about 2 ms at 8 MHz), waiting in main-loop steps.
  */
 #include "main.h"
 #include "adc_engine.h"
@@ -28,7 +28,7 @@
 #include <string.h>
 
 #define ENG_NCH        MEAS_NCH
-#define INT_SAMPLES    256U        /* VREFINT и датчик температуры, ADC3 */
+#define INT_SAMPLES    256U        /* VREFINT and temperature sensor, ADC3 */
 #define INT_STEP       16U
 #define CAL_TIMEOUT_MS 200U
 
@@ -40,11 +40,11 @@ static volatile uint32_t disc_buf[ENG_DISCARD];
 enum { PH_IDLE = 0, PH_DISCARD, PH_WINDOW, PH_DONE };
 static volatile int      phase;
 static volatile uint32_t t0, t1;
-/* Тактов CPU на такт счётчика TIM6 (0 — без поправки). Метки t0/t1 приводятся к моменту
- * последнего переполнения TIM6 (запуска АЦП): задержка входа в прерывание (критические участки
- * 1-Wire до 70 мкс с запретом прерываний) не искажает измеренную длину окна. */
+/* CPU cycles per TIM6 counter tick (0 = no correction). Stamps t0/t1 are referred to the moment
+ * of the last TIM6 update (ADC trigger): interrupt entry latency (1-Wire critical sections
+ * of up to 70 µs with interrupts disabled) does not distort the measured window length. */
 static volatile uint32_t cyc_per_tick;
-static volatile uint32_t win_n;          /* запусков в текущем окне */
+static volatile uint32_t win_n;          /* triggers in the current window */
 static volatile int      win_ovr;
 
 enum {
@@ -53,7 +53,7 @@ enum {
 };
 static int      state;
 static int      cur_ch;                  /* 0..5 */
-static int      cur_long;                /* текущее окно — REF? (длинное) */
+static int      cur_long;                /* current window is REF? (long) */
 static uint32_t cur_nplc;
 static uint32_t cur_ovs;
 static uint32_t cycle_t0;
@@ -65,7 +65,7 @@ static uint32_t nplc = ENG_NPLC_DEFAULT;
 static uint32_t line_hz = ENG_LINE_DEFAULT;
 static uint32_t ovs_ratio = ENG_OVS_DEFAULT;
 static uint32_t spp = ENG_SAMPLES_PER_PLC;
-static uint32_t tim_psc;                 /* предделитель TIM6 последнего плана */
+static uint32_t tim_psc;                 /* TIM6 prescaler of the last plan */
 static double   rtop[ENG_NCH];
 static int      corr_on;
 static double   corr_cs = SM_ADC_CS_DEFAULT;
@@ -74,8 +74,8 @@ static double   beta[ENG_NCH], r25[ENG_NCH];
 static uint32_t spikes[ENG_NCH];
 static int      ready;
 
-static eng_result_t res[ENG_NCH];        /* кэш последнего завершённого цикла */
-static eng_result_t res_work[ENG_NCH];   /* текущий цикл */
+static eng_result_t res[ENG_NCH];        /* cache of the last completed cycle */
+static eng_result_t res_work[ENG_NCH];   /* current cycle */
 static uint32_t     seq;
 
 static meas_job_t    vj;
@@ -134,11 +134,11 @@ void DMA1_Stream1_IRQHandler(void)
   }
 }
 
-/* ---------- план окна и передискретизации ---------- */
+/* ---------- window and oversampling plan ---------- */
 
 static uint32_t timer_clock(void)
 {
-  /* TIM6 на APB1: при делителе APB1 > 1 такт таймера вдвое выше PCLK1 */
+  /* TIM6 is on APB1: with an APB1 divider > 1 the timer clock is twice PCLK1 */
   uint32_t pclk1 = HAL_RCC_GetPCLK1Freq();
   return (RCC->D2CFGR & RCC_D2CFGR_D2PPRE1) ? 2U * pclk1 : pclk1;
 }
@@ -146,13 +146,13 @@ static uint32_t timer_clock(void)
 static void plan(uint32_t n_plc, uint32_t hz, sm_window_t *w, int *exact)
 {
   uint32_t th = timer_clock();
-  /* Минимальный период — серия без передискретизации с самой длинной выборкой */
+  /* Minimum period: a burst without oversampling at the longest sampling time */
   sm_ovs_t o1;
   uint32_t min_ticks = 0;
   if (sm_ovs_plan(meas_adc_hz(), 1U, 1.0, SM_SMP_N - 1, &o1)) {
     min_ticks = (uint32_t)(o1.burst_s / ENG_BURST_BUDGET * th) + 1U;
   }
-  /* Предделитель TIM6 1..8: при SPP < 128 период запуска больше 16 бит */
+  /* TIM6 prescaler 1..8: for SPP < 128 the trigger period exceeds 16 bits */
   *exact = 0;
   for (uint32_t d = 1U; d <= 8U && !*exact; d++) {
     if (th % d == 0U &&
@@ -165,7 +165,7 @@ static void plan(uint32_t n_plc, uint32_t hz, sm_window_t *w, int *exact)
     tim_psc = 0U;
   }
   if (!*exact) {
-    /* Нет точного плана (например, HSI 64 МГц при 60 Гц): ближайший период */
+    /* No exact plan (e.g. HSI 64 MHz at 60 Hz): nearest period */
     uint32_t tps = (uint32_t)((double)th / hz / spp + 0.5);
     if (tps < min_ticks) tps = min_ticks;
     if (tps > 65536U) tps = 65536U;
@@ -176,7 +176,7 @@ static void plan(uint32_t n_plc, uint32_t hz, sm_window_t *w, int *exact)
   }
 }
 
-/* Серия должна входить в самый короткий период запуска (60 Гц) — план не зависит от LINE */
+/* The burst must fit into the shortest trigger period (60 Hz), so the plan does not depend on LINE */
 static int ovs_plan_for(uint32_t ratio, sm_ovs_t *o)
 {
   double period60 = 1.0 / 60.0 / ENG_SAMPLES_PER_PLC;
@@ -219,8 +219,8 @@ static int window_start(int ch, uint32_t n_plc)
   }
   TIM6->ARR = w.ticks_per_sample - 1U;
   TIM6->CNT = 0U;
-  TIM6->EGR = TIM_EGR_UG;             /* загрузить PSC сразу */
-  TIM6->CR2 = TIM_CR2_MMS_1;          /* TRGO = переполнение */
+  TIM6->EGR = TIM_EGR_UG;             /* load PSC immediately */
+  TIM6->CR2 = TIM_CR2_MMS_1;          /* TRGO = update */
   TIM6->SR = 0U;
 
   win_n = w.samples;
@@ -228,7 +228,7 @@ static int window_start(int ch, uint32_t n_plc)
   phase = PH_DISCARD;
   dma_arm(disc_buf, ENG_DISCARD);
   ADC1->ISR = ADC_ISR_OVR | ADC_ISR_EOC | ADC_ISR_EOS;
-  ADC1->CR |= ADC_CR_ADSTART;         /* ждёт TRGO */
+  ADC1->CR |= ADC_CR_ADSTART;         /* waits for TRGO */
   TIM6->CR1 = TIM_CR1_CEN;
   win_start_ms = HAL_GetTick();
   win_limit_ms = (uint32_t)(w.window_s * 2000.0) + 50U;
@@ -276,7 +276,7 @@ static void window_finish(eng_result_t *r, int ch, uint32_t n_plc)
   r->raw.max = (uint32_t)(mx + 0.5);
   r->raw.n = n;
 
-  /* Средние по периодам сети: СКО и отбраковка выбросов (не больше 16 периодов) */
+  /* Per-mains-period means: SD and outlier rejection (at most 16 periods) */
   double sm, ssd;
   sm_mean_sd(sub, (int)nsub, &sm, &ssd);
   r->sub_sd = ssd;
@@ -297,7 +297,7 @@ static void window_finish(eng_result_t *r, int ch, uint32_t n_plc)
   r->q = sm_adc_ratio(r->raw.mean);
   r->dq = 0.0;
   if (corr_on) {
-    /* преобразований в секунду в окне канала: запусков на период · частота сети · OVS */
+    /* conversions per second within the channel window: triggers per period · mains frequency · OVS */
     double f = (double)spp * (double)line_hz * (double)ovs;
     double qc = sm_adc_corr_q(r->q, f, corr_cs, corr_qr, rtop[ch], SM_ADC_RSER);
     r->dq = qc - r->q;
@@ -311,7 +311,7 @@ static void window_finish(eng_result_t *r, int ch, uint32_t n_plc)
   r->nplc = n_plc;
   r->valid = 1;
 
-  /* Длина окна по DWT */
+  /* Window length by DWT */
   uint32_t cpm = SystemCoreClock / 1000000U;
   double us = (double)(uint32_t)(t1 - t0) / (double)cpm;
   sm_window_t w;
@@ -331,7 +331,7 @@ static void window_finish(eng_result_t *r, int ch, uint32_t n_plc)
   }
 }
 
-/* ---------- калибровка ---------- */
+/* ---------- calibration ---------- */
 
 static void cal_read_factors(void)
 {
@@ -366,7 +366,7 @@ static void adc_enable(ADC_TypeDef *a)
   LL_ADC_Enable(a);
 }
 
-/* ---------- интерфейс ---------- */
+/* ---------- interface ---------- */
 
 int eng_init(void)
 {
@@ -378,7 +378,7 @@ int eng_init(void)
   if (meas_adc1() == NULL) {
     return 0;
   }
-  /* Счётчик тактов DWT для измерения длины окна */
+  /* DWT cycle counter for measuring the window length */
   CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
   *(volatile uint32_t *)0xE0001FB0UL = 0xC5ACCE55UL;
   DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
@@ -386,10 +386,10 @@ int eng_init(void)
   __HAL_RCC_TIM6_CLK_ENABLE();
   __HAL_RCC_DMA1_CLK_ENABLE();
 
-  /* ADC1 должен быть включён (ADEN) до ADSTART */
+  /* ADC1 must be enabled (ADEN) before ADSTART */
   ADC_HandleTypeDef *h = (ADC_HandleTypeDef *)meas_adc1();
   if (!(h->Instance->CR & ADC_CR_ADEN)) {
-    if (HAL_ADC_Start(h) != HAL_OK) {    /* включает АЦП; без TRGO преобразований нет */
+    if (HAL_ADC_Start(h) != HAL_OK) {    /* enables the ADC; no conversions without TRGO */
       return 0;
     }
     adc_stop();
@@ -401,7 +401,7 @@ int eng_init(void)
   DMAMUX1_Channel1->CCR = DMA_REQUEST_ADC1;
   s->PAR = (uint32_t)&ADC1->DR;
   s->FCR = 0U;
-  /* 32 бит: сумма передискретизации до 26 бит */
+  /* 32 bit: oversampling sum up to 26 bits */
   s->CR = DMA_SxCR_MINC | DMA_SxCR_PSIZE_1 | DMA_SxCR_MSIZE_1 | DMA_SxCR_TCIE |
           DMA_SxCR_PL_1 | DMA_SxCR_PL_0;
   HAL_NVIC_SetPriority(DMA1_Stream1_IRQn, 0, 0);
@@ -411,7 +411,7 @@ int eng_init(void)
   diag.presc = meas_adc_presc();
   diag.adc_hz = meas_adc_hz();
   diag.boost = (ADC1->CR & ADC_CR_BOOST) >> ADC_CR_BOOST_Pos;
-  diag.cal_ms = HAL_GetTick();          /* калибровка при запуске — meas_init() */
+  diag.cal_ms = HAL_GetTick();          /* calibration at start is done by meas_init() */
   diag.cal_temp = NAN;
   diag.tmcu = NAN;
   cal_read_factors();
@@ -445,7 +445,7 @@ void eng_poll(void)
   }
   switch (state) {
     case ST_START_CH:
-      /* REF? вне очереди — на границе окон */
+      /* out-of-turn REF? at a window boundary */
       cur_long = (ref_long_req != ref_long_done);
       if (cur_long) {
         cur_nplc = ENG_REF_LONG_NPLC;
@@ -469,7 +469,7 @@ void eng_poll(void)
 
     case ST_WAIT_CH:
       if (phase != PH_DONE) {
-        /* Защита от потери запусков: окно не может длиться вдвое дольше плана */
+        /* Protection against lost triggers: a window cannot last twice the plan */
         if ((HAL_GetTick() - win_start_ms) > win_limit_ms) {
           __disable_irq();
           TIM6->CR1 = 0U;
@@ -500,7 +500,7 @@ void eng_poll(void)
         ref_long_res.seq = ref_long_req;
         ref_long_done = ref_long_req;
         cur_long = 0;
-        state = ST_START_CH;            /* тот же канал опроса ещё не измерен */
+        state = ST_START_CH;            /* the same scan channel is not measured yet */
         return;
       }
       window_finish(&res_work[cur_ch], cur_ch, cur_nplc);
@@ -544,7 +544,7 @@ void eng_poll(void)
       diag.vdda = vdda_work;
       diag.tmcu = tmcu;
       if (isnan(diag.cal_temp)) {
-        diag.cal_temp = tmcu;           /* калибровка при запуске */
+        diag.cal_temp = tmcu;           /* calibration at start */
       }
       cycle_done();
       state = ST_CAL_CHECK;
@@ -557,12 +557,12 @@ void eng_poll(void)
       return;
 
     case ST_CAL_DISABLE:
-      /* ADC1 остановлен после окна, ADC3 — после одиночного преобразования */
+      /* ADC1 is stopped after the window, ADC3 after a single conversion */
       adc_stop();
       adc_disable(ADC1);
       adc_disable(ADC3);
       if (LL_ADC_IsEnabled(ADC1) || LL_ADC_IsEnabled(ADC3)) {
-        return;                         /* ADDIS — единицы мкс */
+        return;                         /* ADDIS takes a few µs */
       }
       LL_ADC_StartCalibration(ADC1, LL_ADC_CALIB_OFFSET_LINEARITY, LL_ADC_SINGLE_ENDED);
       LL_ADC_StartCalibration(ADC3, LL_ADC_CALIB_OFFSET_LINEARITY, LL_ADC_SINGLE_ENDED);

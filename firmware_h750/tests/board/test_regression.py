@@ -1,7 +1,7 @@
-"""Регрессионные тесты прибора на плате: формат и пределы ответов на команды.
+"""On-board regression tests: format and limits of command replies.
 
-Опорные ответы: test/gcc_0.5.txt. Пределы — для стенда с делителями T1..T5, REF (R6 = R7),
-одним DS18B20 и DHT22 в комнатных условиях.
+Reference replies come from firmware 0.5. Limits are for a bench with dividers T1..T5, REF (R6 = R7),
+one DS18B20 and a DHT22 at room conditions.
 """
 import re
 
@@ -13,7 +13,7 @@ IDN_RE = re.compile(r"^HighSNR Lab,HSL-TMP-H750,([0-9A-F]{24}),(\S+)$")
 FLOAT = r"[-+]?\d+(?:\.\d+)?"
 
 
-# ---------------------------------------------------------------- регрессия ----
+# ---------------------------------------------------------------- regression ----
 
 @pytest.mark.regression
 def test_ping(dev):
@@ -26,7 +26,7 @@ def test_idn_format(dev, fw_version):
     m = IDN_RE.match(line)
     assert m, line
     ver = m.group(2)
-    assert ver.split("+", 1)[0] == fw_version, f"версия {ver}, ожидалась {fw_version}"
+    assert ver.split("+", 1)[0] == fw_version, f"version {ver}, expected {fw_version}"
 
 
 @pytest.mark.regression
@@ -114,7 +114,7 @@ def test_ow_finds_sensor(dev):
 @pytest.mark.regression
 def test_temp_range(dev):
     lines = dev.query("TEMP?", total_s=6.0)
-    assert lines, "нет ответа на TEMP?"
+    assert lines, "no reply to TEMP?"
     for line in lines:
         m = re.match(rf"^DS\d ROM=[0-9A-F]{{16}} T=({FLOAT})C raw=0x[0-9A-F]{{4}} res=(\d+)b t=(\d+)ms$", line)
         assert m, line
@@ -147,12 +147,12 @@ def test_unknown_command(dev):
 
 @pytest.mark.regression
 def test_long_line(dev):
-    # С 0.7 буфер строки 128 байт: 127 символов ещё разбираются, 128 и больше — ошибка
-    # (в 0.5–0.6 было 64 байта)
+    # Since 0.7 the line buffer is 128 bytes: 127 characters are still parsed, 128 and more is an error
+    # (64 bytes in 0.5–0.6)
     assert dev.query("X" * 127) == ["ERR unknown command"]
     assert dev.query("X" * 128) == ["ERR line too long"]
     assert dev.query("X" * 300) == ["ERR line too long"]
-    assert dev.query("PING") == ["PONG"]   # после переполнения разбор восстанавливается
+    assert dev.query("PING") == ["PONG"]   # parsing recovers after an overflow
 
 
 @pytest.mark.regression
@@ -168,7 +168,7 @@ def test_empty_lines_ignored(dev):
 
 @pytest.mark.regression
 def test_blank_line_is_unknown(dev):
-    # Поведение 0.5: строка из одних пробелов не пустая до обрезки -> «неизвестная команда»
+    # 0.5 behaviour: a line of spaces only is not empty before trimming -> "unknown command"
     assert dev.query_raw(b"  \t\r\n") == ["ERR unknown command"]
 
 
@@ -179,14 +179,14 @@ def test_idn_lowercase(dev):
 
 @pytest.mark.regression
 def test_port_reopen(dev):
-    # Канал должен пережить закрытие терминала и открытие с другой скоростью
+    # The link must survive closing the terminal and reopening at another baud rate
     dev.reopen(baud=9600)
     assert dev.query("PING") == ["PONG"]
     dev.reopen()
     assert dev.query("PING") == ["PONG"]
 
 
-# ------------------------------------------------------------------ этап 0 -----
+# ------------------------------------------------------------------ stage 0 ----
 
 @pytest.mark.stage0
 def test_idn_has_git(dev, fw_version, expect_git):
@@ -195,7 +195,7 @@ def test_idn_has_git(dev, fw_version, expect_git):
     assert base == fw_version
     assert git and git != "nogit", ver
     if expect_git:
-        assert git == expect_git, f"на плате {git}, ожидалось {expect_git}"
+        assert git == expect_git, f"board has {git}, expected {expect_git}"
 
 
 @pytest.mark.stage0
@@ -209,12 +209,12 @@ def test_info_fw_line_matches_idn(dev):
 
 @pytest.mark.stage0
 def test_ref_ppm_consistent(dev):
-    # dev = (ratio / 0,5 - 1) * 1e6 (sensor_math.c), ratio = (code + 0,5) / 65536 (с 0.8)
+    # dev = (ratio / 0.5 - 1) * 1e6 (sensor_math.c), ratio = (code + 0.5) / 65536 (since 0.8)
     line = dev.query1("REF?")
     kv = parse_kv(line)
     code, ratio = float(kv["code"]), float(kv["ratio"])
     ppm = int(kv["dev"].rstrip("ppm"))
-    # округление при выводе: code до 0,005 (7,6e-8 в отношении) и ratio до 5e-8
+    # output rounding: code to 0.005 (7.6e-8 in ratio) and ratio to 5e-8
     assert abs((code + 0.5) / 65536 - ratio) < 2e-7
     assert abs((ratio / 0.5 - 1) * 1e6 - ppm) <= 1.0
 

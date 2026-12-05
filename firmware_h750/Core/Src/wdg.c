@@ -1,5 +1,5 @@
 /*
- * IWDG1 и причина сброса (см. wdg.h).
+ * IWDG1 and reset cause (see wdg.h).
  */
 #include "main.h"
 #include "wdg.h"
@@ -24,7 +24,7 @@ int reset_cause_is_watchdog(void)
 
 const char *reset_cause_str(void)
 {
-  /* При любом внутреннем сбросе выставляется и PINRSTF, поэтому он проверяется последним */
+  /* Any internal reset also sets PINRSTF, so it is checked last */
   if (rsr & RCC_RSR_IWDG1RSTF) return "IWDG";
   if (rsr & RCC_RSR_WWDG1RSTF) return "WWDG";
   if (rsr & RCC_RSR_LPWRRSTF)  return "LPWR";
@@ -36,16 +36,16 @@ const char *reset_cause_str(void)
 
 void wdg_start(uint32_t timeout_ms)
 {
-  /* Остановка счёта при остановке ядра отладчиком */
+  /* Freeze the counter while the core is halted by the debugger */
   DBGMCU->APB4FZ1 |= DBGMCU_APB4FZ1_DBG_IWDG1;
 
-  /* LSI 32 кГц / 32 = 1 кГц: 1 отсчёт = 1 мс, перезагрузка не больше 4095 */
+  /* LSI 32 kHz / 32 = 1 kHz: 1 count = 1 ms, reload at most 4095 */
   uint32_t reload = timeout_ms;
   if (reload < 1U) reload = 1U;
   if (reload > 4096U) reload = 4096U;
 
-  IWDG1->KR = 0xCCCCU;            /* запуск (включает LSI) */
-  IWDG1->KR = 0x5555U;            /* доступ к PR, RLR */
+  IWDG1->KR = 0xCCCCU;            /* start (enables LSI) */
+  IWDG1->KR = 0x5555U;            /* access to PR, RLR */
   IWDG1->PR = 3U;                 /* /32 */
   IWDG1->RLR = reload - 1U;
   uint32_t t0 = HAL_GetTick();

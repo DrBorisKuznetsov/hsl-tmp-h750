@@ -1,8 +1,8 @@
-"""Сводка ночного прогона tools/soak.py: связь по журналу, выбросы Хампеля по часам из CSV.
+"""Summary of a tools/soak.py overnight run: link from the log, Hampel spikes per hour from the CSV.
 
-Журнал: итоговые строки «...: commands= ok= errors= reopens= reconnects= PORT_LOST=» (по часам и
-общая) и строки ошибок. CSV: счётчики ref_spikes/t5_spikes накопительные с запуска прошивки —
-по часам берётся прирост (сброс счётчика, например после перезапуска, учитывается: прирост с 0).
+Log: totals lines "...: commands= ok= errors= reopens= reconnects= PORT_LOST=" (hourly and
+overall) and error lines. CSV: the ref_spikes/t5_spikes counters accumulate since firmware start;
+the hourly increase is taken (a counter reset, e.g. after a restart, is handled: increase from 0).
 
 python tools/soak_summary.py --log test/reports/0.9.1/soak_night.log --csv test/reports/0.9.1/adc.csv
 """
@@ -20,7 +20,7 @@ def log_summary(path):
             line = line.rstrip("\n")
             if "PORT_LOST=" in line:
                 totals.append(line)
-            elif "ошибка" in line.lower() or "error" in line.lower() or "PORT_LOST" in line:
+            elif "error" in line.lower() or "PORT_LOST" in line:
                 errors.append(line)
     return totals, errors
 
@@ -59,27 +59,27 @@ def main():
     a = ap.parse_args()
     if a.log:
         totals, errors = log_summary(a.log)
-        print("## Связь")
+        print("## Link")
         for t in totals:
             print(t)
-        print(f"строк с ошибками: {len(errors)}")
+        print(f"lines with errors: {len(errors)}")
         for e in errors[:20]:
             print("  " + e)
     if a.csv:
         hours, rows, q = spikes_per_hour(a.csv)
-        print(f"\n## Выбросы Хампеля по часам ({rows} строк)")
-        print("час            строк  REF  T5")
+        print(f"\n## Hampel spikes per hour ({rows} rows)")
+        print("hour           rows   REF  T5")
         tot = {"ref": 0, "t5": 0}
         for hour, h in hours.items():
             print(f"{hour}  {h['rows']:5d} {h['ref']:4d} {h['t5']:4d}")
             tot["ref"] += h["ref"]
             tot["t5"] += h["t5"]
         n = max(len(hours), 1)
-        print(f"итого REF {tot['ref']} ({tot['ref'] / n:.1f}/ч), T5 {tot['t5']} ({tot['t5'] / n:.1f}/ч)")
+        print(f"total REF {tot['ref']} ({tot['ref'] / n:.1f}/h), T5 {tot['t5']} ({tot['t5'] / n:.1f}/h)")
         for ch in ("ref", "t5"):
             if len(q[ch]) > 2:
-                print(f"{ch.upper()} q: среднее {statistics.mean(q[ch]):.7f}, "
-                      f"СКО {statistics.stdev(q[ch]) * 1e6:.2f} ppm")
+                print(f"{ch.upper()} q: mean {statistics.mean(q[ch]):.7f}, "
+                      f"SD {statistics.stdev(q[ch]) * 1e6:.2f} ppm")
 
 
 if __name__ == "__main__":

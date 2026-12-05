@@ -1,5 +1,5 @@
 /*
- * Опрос датчиков DS18B20 без ожидания (см. ds_sched.h).
+ * Non-blocking DS18B20 polling (see ds_sched.h).
  */
 #include "ds_sched.h"
 #include "sensor_math.h"
@@ -66,7 +66,7 @@ const char *ds_status_str(int st)
   }
 }
 
-/* Отметить все датчики шины состоянием st */
+/* Mark all sensors of the bus with state st */
 static void mark_bus(ds_sched_t *d, int bus, int st)
 {
   for (int i = 0; i < d->count; i++) {
@@ -88,7 +88,7 @@ static int bus_used(const ds_sched_t *d, int bus)
   return 0;
 }
 
-/* Сброс с учётом счётчиков шины: 1 — можно продолжать */
+/* Reset with bus counters: 1 = may continue */
 static int bus_reset(ds_sched_t *d, int bus, int *st_out)
 {
   int r = d->ops->reset(d->ops->ctx, bus);
@@ -105,7 +105,7 @@ static int bus_reset(ds_sched_t *d, int bus, int *st_out)
   return 1;
 }
 
-/* Чтение блокнота одного датчика: SM_DS_* или -DS_ST_* при ошибке шины */
+/* Read one sensor's scratchpad: SM_DS_* or -DS_ST_* on a bus error */
 static int read_scratchpad(ds_sched_t *d, ds_sensor_t *s, uint8_t sp[9])
 {
   int st;
@@ -135,7 +135,7 @@ static int read_scratchpad(ds_sched_t *d, ds_sensor_t *s, uint8_t sp[9])
 static void read_one(ds_sched_t *d, ds_sensor_t *s)
 {
   if (d->bus_fail & (1U << s->bus)) {
-    return;                       /* шина уже отмечена в этом цикле */
+    return;                       /* the bus is already marked in this cycle */
   }
   uint8_t sp[9];
   int rc = read_scratchpad(d, s, sp);
@@ -184,7 +184,7 @@ int ds_poll(ds_sched_t *d, uint32_t now_ms)
       if ((uint32_t)(now_ms - d->t0) < DS_CONV_WAIT_MS) {
         return 0;
       }
-      d->t_poll = now_ms - DS_POLL_MS;    /* первая проверка — сразу */
+      d->t_poll = now_ms - DS_POLL_MS;    /* first check right away */
       d->state = S_CHECK;
       /* fall through */
     case S_CHECK: {
@@ -195,7 +195,7 @@ int ds_poll(ds_sched_t *d, uint32_t now_ms)
       uint8_t done = 0;
       for (int b = 0; b < DS_MAX_BUS; b++) {
         if ((d->converting & (1U << b)) && d->ops->read_bit(d->ops->ctx, b)) {
-          done |= (uint8_t)(1U << b);   /* датчики отвечают 1 по окончании */
+          done |= (uint8_t)(1U << b);   /* sensors answer 1 when finished */
         }
       }
       if (done == d->converting) {
@@ -220,7 +220,7 @@ int ds_poll(ds_sched_t *d, uint32_t now_ms)
 
     case S_READ:
       if (d->idx < d->count) {
-        read_one(d, &d->s[d->idx]);   /* по одному датчику за шаг */
+        read_one(d, &d->s[d->idx]);   /* one sensor per step */
         d->idx++;
         return 0;
       }

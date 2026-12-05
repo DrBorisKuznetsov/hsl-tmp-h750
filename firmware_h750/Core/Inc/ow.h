@@ -1,7 +1,7 @@
 /*
- * Драйвер 1-Wire (open-drain, внешняя подтяжка 4,7 кОм к +3V3), несколько шин:
- * шина 0 — PB10 (датчики DS18B20), шина 1 — PB11 (резерв, по умолчанию выключена).
- * Временные слоты по DWT CYCCNT; прерывания запрещаются только на время слота (до 70 мкс).
+ * 1-Wire driver (open-drain, external 4.7 kΩ pull-up to +3V3), several buses:
+ * bus 0 = PB10 (DS18B20 sensors), bus 1 = PB11 (spare, disabled by default).
+ * Time slots by DWT CYCCNT; interrupts are disabled only for the duration of a slot (up to 70 µs).
  */
 #ifndef OW_H
 #define OW_H
@@ -21,11 +21,11 @@ void ow_init(void);
 int  ow_bus_enabled(int bus);
 const char *ow_bus_pin(int bus);
 int  ow_line_level(int bus);
-int  ow_reset(int bus);                       /* 1 — отклик, 0 — нет, -1 — линия в 0 */
-/* Поиск устройств на шине (Search ROM); -1 — линия в 0. Найденные дописываются в devs. */
+int  ow_reset(int bus);                       /* 1 = presence, 0 = none, -1 = line held low */
+/* Search devices on the bus (Search ROM); -1 = line held low. Found devices are appended to devs. */
 int  ow_scan(int bus, ow_dev_t *devs, int max_devs);
 
-/* Операции шины для ds_sched.c */
+/* Bus operations for ds_sched.c */
 extern const ds_bus_ops_t ow_ds_ops;
 
 #endif /* OW_H */

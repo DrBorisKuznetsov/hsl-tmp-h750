@@ -1,9 +1,9 @@
-"""Девиация Аллана (с перекрытием) для данных прогона: REF и T5 из CSV tools/soak.py --csv.
+"""Overlapping Allan deviation for run data: REF and T5 from the CSV of tools/soak.py --csv.
 
-Ряды: REF — отношение q в ppm от 0,5; T5 — отношение q в ppm и температура в мК.
-Шаг tau0 — медиана интервалов между строками; пропуски (интервал больше 1,5 tau0) отмечаются,
-ряд считается равномерным (для ночного прогона с редкими пропусками это допустимо).
-Время усреднения tau = m * tau0, m = 1, 2, 4, ... до N/3.
+Series: REF = ratio q in ppm from 0.5; T5 = ratio q in ppm and temperature in mK.
+Step tau0 is the median interval between rows; gaps (interval above 1.5 tau0) are reported,
+the series is treated as uniform (acceptable for an overnight run with rare gaps).
+Averaging time tau = m * tau0, m = 1, 2, 4, ... up to N/3.
 
 python tools/allan.py test/reports/night/adc.csv [--png adev.png] [--out adev.txt]
 """
@@ -15,11 +15,11 @@ import sys
 
 
 def oadev(x, m):
-    """Перекрывающаяся девиация Аллана ряда средних x (шаг tau0) при tau = m * tau0."""
+    """Overlapping Allan deviation of the series of means x (step tau0) at tau = m * tau0."""
     n = len(x)
     if n < 2 * m + 1:
         return None, 0
-    # интегральная сумма: средние по m точкам через разности накопленной суммы
+    # cumulative sum: means over m points from differences of the running sum
     c = [0.0]
     for v in x:
         c.append(c[-1] + v)
@@ -60,16 +60,16 @@ def main():
     a = ap.parse_args()
     t, series = load(a.csv)
     if len(t) < 7:
-        sys.exit(f"мало данных: {len(t)} строк")
+        sys.exit(f"not enough data: {len(t)} rows")
     dt = [b - c for b, c in zip(t[1:], t[:-1])]
     tau0 = statistics.median(dt)
     gaps = sum(1 for v in dt if v > 1.5 * tau0)
-    lines = [f"файл {a.csv}: {len(t)} точек, tau0 = {tau0:.1f} с, длительность "
-             f"{(t[-1] - t[0]) / 3600:.2f} ч, пропусков {gaps}"]
+    lines = [f"file {a.csv}: {len(t)} points, tau0 = {tau0:.1f} s, duration "
+             f"{(t[-1] - t[0]) / 3600:.2f} h, gaps {gaps}"]
     for name, x in series.items():
-        lines.append(f"{name}: среднее {statistics.mean(x):.3f}, СКО {statistics.stdev(x):.3f}, "
-                     f"размах {max(x) - min(x):.3f}")
-    header = "tau, с".rjust(10) + "".join(n.rjust(14) for n in series)
+        lines.append(f"{name}: mean {statistics.mean(x):.3f}, SD {statistics.stdev(x):.3f}, "
+                     f"range {max(x) - min(x):.3f}")
+    header = "tau, s".rjust(10) + "".join(n.rjust(14) for n in series)
     lines.append(header)
     curves = {n: [] for n in series}
     m = 1
@@ -92,19 +92,19 @@ def main():
             matplotlib.use("Agg")
             import matplotlib.pyplot as plt
         except ImportError:
-            print("matplotlib не установлен: график не построен")
+            print("matplotlib is not installed: no plot")
             return
         fig, ax = plt.subplots(figsize=(7, 4.5))
         for name, pts in curves.items():
             if pts:
                 ax.loglog([p[0] for p in pts], [p[1] for p in pts], marker="o", label=name)
-        ax.set_xlabel("tau, с")
-        ax.set_ylabel("девиация Аллана (ppm или мК)")
+        ax.set_xlabel("tau, s")
+        ax.set_ylabel("Allan deviation (ppm or mK)")
         ax.grid(True, which="both", alpha=0.3)
         ax.legend()
         fig.tight_layout()
         fig.savefig(a.png, dpi=150)
-        print(f"график: {a.png}")
+        print(f"plot: {a.png}")
 
 
 if __name__ == "__main__":

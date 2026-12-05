@@ -1,6 +1,6 @@
 /*
- * Драйвер 1-Wire (см. ow.h): шины на выводах open-drain с внешней подтяжкой 4,7 кОм к +3V3.
- * Микросекундные задержки реализованы на счётчике тактов DWT->CYCCNT.
+ * 1-Wire driver (see ow.h): buses on open-drain pins with an external 4.7 kΩ pull-up to +3V3.
+ * Microsecond delays use the DWT->CYCCNT cycle counter.
  */
 #include "main.h"
 #include "ow.h"
@@ -14,7 +14,7 @@ typedef struct {
   const char   *name;
 } ow_bus_hw_t;
 
-/* PB11 — резерв: вывод не настраивается, пока шина не включена здесь */
+/* PB11 is spare: the pin is not configured until the bus is enabled here */
 static const ow_bus_hw_t buses[OW_NBUS] = {
   { GPIOB, GPIO_PIN_10, 1U, "PB10" },
   { GPIOB, GPIO_PIN_11, 0U, "PB11" },
@@ -74,7 +74,7 @@ void ow_init(void)
     HAL_GPIO_Init(b->port, &g);
   }
 
-  /* Разрешаем счётчик циклов DWT (на Cortex-M7 требуется разблокировка LAR) */
+  /* Enable the DWT cycle counter (Cortex-M7 requires the LAR unlock) */
   CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
   *(volatile uint32_t *)0xE0001FB0UL = 0xC5ACCE55UL;
   DWT->CYCCNT = 0U;
@@ -90,7 +90,7 @@ int ow_reset(int bus)
   ow_high(b);
   delay_us(2);
   if (level(b) == 0) {
-    return -1;  /* линия удерживается в 0 (КЗ или нет подтяжки) */
+    return -1;  /* line held low (short or no pull-up) */
   }
   ow_low(b);
   delay_us(480);
@@ -156,7 +156,7 @@ static uint8_t read_byte(const ow_bus_hw_t *b)
   return v;
 }
 
-/* Поиск устройств на шине по алгоритму Maxim AN187 (Search ROM 0xF0) */
+/* Device search on the bus, Maxim AN187 algorithm (Search ROM 0xF0) */
 int ow_scan(int bus, ow_dev_t *devs, int max_devs)
 {
   uint8_t rom[8] = {0};
@@ -243,7 +243,7 @@ int ow_scan(int bus, ow_dev_t *devs, int max_devs)
   return count;
 }
 
-/* ---------- операции для ds_sched.c ---------- */
+/* ---------- operations for ds_sched.c ---------- */
 
 static int ops_reset(void *ctx, int bus)
 {

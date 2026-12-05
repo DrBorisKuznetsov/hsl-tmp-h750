@@ -1,7 +1,7 @@
 /*
- * Заглушки системных вызовов newlib для работы без ОС.
- * Файлов и консоли нет: printf в программе не используется, вывод идёт через out().
- * Без этих заглушек компоновщик GCC выдаёт предупреждения «_write is not implemented».
+ * newlib system call stubs for bare-metal operation.
+ * There are no files or console: printf is not used, output goes through out().
+ * Without these stubs the GCC linker warns "_write is not implemented".
  */
 #include <errno.h>
 #include <sys/stat.h>

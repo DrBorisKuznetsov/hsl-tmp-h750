@@ -1,7 +1,7 @@
-"""Этап 5 (0.10): калибровки во внешней flash W25Q64 (QSPI), две копии A/B с CRC-32.
+"""Stage 5 (0.10): calibration in the external W25Q64 flash (QSPI), two copies A/B with CRC-32.
 
-:DIAG? поля 9 и 10: JEDEC ID flash и текущая копия с номером (A1, B2; -0 — пусто).
-Тесты стирают хранилище (:CAL:DEF) в начале и в конце: сохранённые калибровки теряются.
+:DIAG? fields 9 and 10: flash JEDEC ID and the current copy with its number (A1, B2; -0 = empty).
+The tests erase the storage (:CAL:DEF) at the start and at the end: stored calibration is lost.
 """
 import time
 
@@ -20,9 +20,9 @@ def reboot(dev):
     try:
         dev.query(":SYST:REB", total_s=0.5)
     except Exception:
-        pass                # Linux: чтение из исчезающего порта бросает исключение
+        pass                # Linux: reading from a vanishing port raises an exception
     dev.close()
-    time.sleep(2.0)         # дождаться отключения, чтобы не открыть старый узел
+    time.sleep(2.0)         # wait for the disconnect so the old node is not opened
     deadline = time.monotonic() + 15.0
     while True:
         time.sleep(1.0)
@@ -82,7 +82,7 @@ def test_store_alternates_and_survives_reboot(dev, store):
 
 
 def test_corrupt_copy_falls_back(dev, store):
-    """Порча записи A/B (сервисная CALCORRUPT): загрузка берёт верную копию, затем умолчания."""
+    """Corrupting record A/B (service CALCORRUPT): boot takes the valid copy, then defaults."""
     send(dev, ":CAL:RTOP 99500,(@105)")
     send(dev, ":CAL:STOR")
     send(dev, ":CAL:RTOP 99600,(@105)")
@@ -92,10 +92,10 @@ def test_corrupt_copy_falls_back(dev, store):
 
     assert dev.query1("CALCORRUPT B").startswith("OK")
     reboot(dev)
-    assert diag(dev)[9] == "A1"                       # B испорчена: загружена A
+    assert diag(dev)[9] == "A1"                       # B corrupted: A loaded
     assert dev.query1(":CAL:RTOP? (@105)") == "99500.0"
 
-    send(dev, ":CAL:STOR")                            # запись идёт в B и чинит её
+    send(dev, ":CAL:STOR")                            # the write goes to B and repairs it
     assert errors(dev) == []
     assert diag(dev)[9] == "B2"
     reboot(dev)
@@ -104,7 +104,7 @@ def test_corrupt_copy_falls_back(dev, store):
     assert dev.query1("CALCORRUPT A").startswith("OK")
     assert dev.query1("CALCORRUPT B").startswith("OK")
     reboot(dev)
-    assert diag(dev)[9] == "-0"                       # обе испорчены: заводские значения
+    assert diag(dev)[9] == "-0"                       # both corrupted: factory values
     assert dev.query1(":CAL:RTOP? (@105)") == "100000.0"
 
 

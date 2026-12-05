@@ -1,5 +1,5 @@
 /*
- * Хранение калибровок: две копии A/B с номером и CRC-32 (см. cal_store.h).
+ * Calibration storage: two copies A/B with sequence number and CRC-32 (see cal_store.h).
  */
 #include "cal_store.h"
 #include "sensor_math.h"
@@ -7,7 +7,7 @@
 
 #define CAL_REC_MAX  (CAL_HDR_SIZE + CAL_PAYLOAD_MAX + 4U)
 
-/* ---------- CRC-32/IEEE (отражённый полином 0xEDB88320), без таблицы ---------- */
+/* ---------- CRC-32/IEEE (reflected polynomial 0xEDB88320), table-less ---------- */
 
 uint32_t cal_crc32(const uint8_t *buf, size_t len)
 {
@@ -21,7 +21,7 @@ uint32_t cal_crc32(const uint8_t *buf, size_t len)
   return c ^ 0xFFFFFFFFUL;
 }
 
-/* ---------- упаковка ---------- */
+/* ---------- packing ---------- */
 
 static void put_u16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static void put_u32(uint8_t *p, uint32_t v)
@@ -64,10 +64,10 @@ void cal_defaults(cal_data_t *d)
   d->adc_corr = 0;
 }
 
-/* Порядок полей версии 1: rtop, beta, r25 (по 6 double), ow_map (64), ow_mapped, nplc,
- * line_hz, scan_mask (u16) — итого 144 + 64 + 3 + 2 = 213 байт */
+/* Field order of version 1: rtop, beta, r25 (6 doubles each), ow_map (64), ow_mapped, nplc,
+ * line_hz, scan_mask (u16): 144 + 64 + 3 + 2 = 213 bytes in total */
 #define CAL_V1_SIZE  (18U * 8U + 64U + 3U + 2U)
-/* + adc_cs, adc_qr (f64), adc_corr (u8) — 230 байт */
+/* + adc_cs, adc_qr (f64), adc_corr (u8): 230 bytes */
 #define CAL_V1B_SIZE (CAL_V1_SIZE + 8U + 8U + 1U)
 
 size_t cal_pack(const cal_data_t *d, uint8_t *buf, size_t size)
@@ -113,14 +113,14 @@ void cal_unpack(cal_data_t *d, const uint8_t *buf, size_t len)
 #undef HAVE
 }
 
-/* ---------- копии ---------- */
+/* ---------- copies ---------- */
 
 static uint32_t slot_addr(const cal_flash_t *f, int slot)
 {
   return f->base + (uint32_t)slot * CAL_SECTOR_SIZE;
 }
 
-/* Проверить копию: 1 — верна (seq, payload, len заполнены), 0 — нет, -1 — ошибка чтения */
+/* Check a copy: 1 = valid (seq, payload, len filled), 0 = not valid, -1 = read error */
 static int read_slot(const cal_flash_t *f, int slot, uint8_t *rec, uint32_t *seq, size_t *plen)
 {
   if (f->read(f->ctx, slot_addr(f, slot), rec, CAL_HDR_SIZE) != 0) {
@@ -184,7 +184,7 @@ int cal_store(const cal_flash_t *f, cal_state_t *st, const cal_data_t *d)
   static uint8_t chk[CAL_REC_MAX];
   size_t len = cal_pack(d, rec + CAL_HDR_SIZE, CAL_PAYLOAD_MAX);
   uint32_t seq = (st->slot >= 0) ? st->seq + 1U : 1U;
-  int target = (st->slot == 0) ? 1 : 0;       /* нет текущей — пишем A */
+  int target = (st->slot == 0) ? 1 : 0;       /* no current copy: write A */
   put_u32(rec, CAL_MAGIC);
   put_u16(rec + 4, CAL_VERSION);
   put_u16(rec + 6, (uint16_t)len);
@@ -232,6 +232,6 @@ int cal_corrupt(const cal_flash_t *f, int slot)
   if (slot != 0 && slot != 1) {
     return CAL_ERR_IO;
   }
-  /* NOR: программирование 0 в первый байт magic ('H' = 0x48) всегда меняет его */
+  /* NOR: programming 0 into the first magic byte ('H' = 0x48) always changes it */
   return f->program(f->ctx, slot_addr(f, slot), &zero, 1U) == 0 ? CAL_OK : CAL_ERR_IO;
 }

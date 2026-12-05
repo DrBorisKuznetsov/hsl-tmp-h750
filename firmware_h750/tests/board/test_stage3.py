@@ -1,8 +1,8 @@
-"""Этап 3 (0.9): DS18B20 без ожидания, DHT22 по EXTI без запрета прерываний, счётчики ошибок.
+"""Stage 3 (0.9): non-blocking DS18B20, DHT22 via EXTI without disabling interrupts, error counters.
 
-Замыкание шины 1-Wire на 0, обрыв датчика и тайм-аут преобразования проверяются модульными
-тестами на имитации шины (tests/host/test_sensors.c); на плате для них нужен изменённый
-монтаж — отложены.
+1-Wire bus shorted to 0, sensor disconnect and conversion timeout are checked by unit
+tests on a simulated bus (tests/host/test_sensors.c); on the board they need modified
+wiring and are deferred.
 """
 import time
 
@@ -40,12 +40,12 @@ def test_sensdiag_buses(dev):
     d = sensdiag(dev)
     assert len(d["bus"]) == 2
     assert d["bus"][0]["PIN"] == "PB10" and d["bus"][0]["EN"] == "1" and d["bus"][0]["LINE"] == "1"
-    assert d["bus"][1]["PIN"] == "PB11" and d["bus"][1]["EN"] == "0"     # резерв
+    assert d["bus"][1]["PIN"] == "PB11" and d["bus"][1]["EN"] == "0"     # spare
     assert int(d["hdr"]["SENSORS"]) >= 1
 
 
 def test_temp_waits_750ms_without_blocking(dev, record_property):
-    loopmax(dev)                                   # сброс LOOPMAX
+    loopmax(dev)                                   # reset LOOPMAX
     t0 = time.monotonic()
     lines = dev.query("TEMP?", total_s=6.0)
     dt = time.monotonic() - t0
@@ -81,7 +81,7 @@ def test_dht_cache_within_2s(dev):
     t0 = time.monotonic()
     second = dev.query1("DHT?")
     assert time.monotonic() - t0 < 1.0
-    assert second == first                         # из кэша
+    assert second == first                         # from cache
     assert int(sensdiag(dev)["dht"]["READS"]) == reads
 
 
@@ -95,7 +95,7 @@ def test_dht_new_read_after_2s(dev):
 
 
 def test_dht_reads_do_not_disturb_adc_windows(dev, record_property):
-    """DHT22 без запрета прерываний: окна АЦП во время опросов DHT22 не опаздывают."""
+    """DHT22 without disabling interrupts: ADC windows are not late during DHT22 polls."""
     dev.query("NPLC 1")
     try:
         dev.query("ADC?", total_s=8.0)

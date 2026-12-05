@@ -1,5 +1,5 @@
 /*
- * W25Q64 через QUADSPI, косвенный режим, 1-1-1 (см. qspi_flash.h).
+ * W25Q64 over QUADSPI, indirect mode, 1-1-1 (see qspi_flash.h).
  */
 #include "qspi_flash.h"
 #include "stm32h7xx_hal.h"
@@ -11,7 +11,7 @@
 #define CMD_PP       0x02U
 #define CMD_SE       0x20U
 #define CMD_JEDEC    0x9FU
-#define CMD_RELEASE  0xABU     /* выход из глубокого сна */
+#define CMD_RELEASE  0xABU     /* release from deep power-down */
 
 #define SR_BUSY      0x01U
 #define SR_WEL       0x02U
@@ -24,8 +24,8 @@
 #define DMODE_1      (1U << QUADSPI_CCR_DMODE_Pos)
 
 #define T_CMD_MS     10U
-#define T_PP_MS      10U       /* программирование страницы: тип. 0,4 мс, макс. 3 мс */
-#define T_SE_MS      500U      /* стирание сектора: тип. 45 мс, макс. 400 мс */
+#define T_PP_MS      10U       /* page program: typ. 0.4 ms, max. 3 ms */
+#define T_SE_MS      500U      /* sector erase: typ. 45 ms, max. 400 ms */
 
 static uint32_t jedec;
 
@@ -60,7 +60,7 @@ static int done(void)
   return rc;
 }
 
-/* Команда без адреса и данных */
+/* Command without address or data */
 static int cmd(uint8_t ins)
 {
   if (wait_idle() != 0) return -1;
@@ -68,7 +68,7 @@ static int cmd(uint8_t ins)
   return done();
 }
 
-/* Чтение: команда, [адрес 24 бит], n байт */
+/* Read: command, [24-bit address], n bytes */
 static int cmd_read(uint8_t ins, int with_addr, uint32_t addr, uint8_t *buf, size_t n)
 {
   if (n == 0U || wait_idle() != 0) return -1;
@@ -87,7 +87,7 @@ static int cmd_read(uint8_t ins, int with_addr, uint32_t addr, uint8_t *buf, siz
   return done();
 }
 
-/* Запись: команда, адрес, n байт (n >= 1) */
+/* Write: command, address, n bytes (n >= 1) */
 static int cmd_write(uint8_t ins, uint32_t addr, const uint8_t *buf, size_t n)
 {
   if (wait_idle() != 0) return -1;
@@ -104,7 +104,7 @@ static int cmd_write(uint8_t ins, uint32_t addr, const uint8_t *buf, size_t n)
   return done();
 }
 
-/* Команда с адресом без данных (стирание) */
+/* Command with address and no data (erase) */
 static int cmd_addr(uint8_t ins, uint32_t addr)
 {
   if (wait_idle() != 0) return -1;
@@ -153,7 +153,7 @@ static void gpio_init(void)
   g.Alternate = GPIO_AF9_QUADSPI;
   g.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(GPIOD, &g);                 /* IO0, IO1 */
-  /* IO2 = WP#, IO3 = HOLD#: держать в 1 */
+  /* IO2 = WP#, IO3 = HOLD#: keep at 1 */
   HAL_GPIO_WritePin(GPIOE, GPIO_PIN_2, GPIO_PIN_SET);
   HAL_GPIO_WritePin(GPIOD, GPIO_PIN_13, GPIO_PIN_SET);
   g.Mode = GPIO_MODE_OUTPUT_PP;
@@ -171,7 +171,7 @@ uint32_t qf_init(void)
   __HAL_RCC_QSPI_FORCE_RESET();
   __HAL_RCC_QSPI_RELEASE_RESET();
   QUADSPI->CR = 0U;
-  /* 8 МБ: FSIZE = 22 (2^(22+1)); CS в 1 не меньше 2 тактов между командами */
+  /* 8 MB: FSIZE = 22 (2^(22+1)); CS high for at least 2 cycles between commands */
   QUADSPI->DCR = (22U << QUADSPI_DCR_FSIZE_Pos) | (1U << QUADSPI_DCR_CSHT_Pos);
   QUADSPI->CR = (3U << QUADSPI_CR_PRESCALER_Pos) | (0U << QUADSPI_CR_FTHRES_Pos) | QUADSPI_CR_EN;
 
@@ -218,7 +218,7 @@ int qf_program(uint32_t addr, const uint8_t *buf, size_t len)
 {
   if (jedec == 0U || addr + len > QF_SIZE) return -1;
   while (len) {
-    size_t n = QF_PAGE - (addr % QF_PAGE);   /* не переходить границу страницы */
+    size_t n = QF_PAGE - (addr % QF_PAGE);   /* do not cross a page boundary */
     if (n > len) n = len;
     if (write_enable() != 0) return -1;
     if (cmd_write(CMD_PP, addr, buf, n) != 0) return -1;
@@ -230,7 +230,7 @@ int qf_program(uint32_t addr, const uint8_t *buf, size_t len)
   return 0;
 }
 
-/* ---------- адаптер для cal_store ---------- */
+/* ---------- adapter for cal_store ---------- */
 
 static int a_read(void *ctx, uint32_t addr, uint8_t *buf, size_t len)
 {

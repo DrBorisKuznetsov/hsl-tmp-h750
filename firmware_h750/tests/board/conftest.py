@@ -1,6 +1,6 @@
-"""Общие средства тестов прибора HSL-TMP H750 на плате (нужны pytest и pyserial).
+"""Common helpers for on-board tests of the HSL-TMP H750 instrument (needs pytest and pyserial).
 
-Запуск из каталога firmware_h750:
+Run from the firmware_h750 directory:
     python -m pytest tests/board -m "regression or stage0"
     python -m pytest tests/board --port COM16 --expect-git fw-h750-0.6
 """
@@ -18,30 +18,30 @@ FW_ROOT = Path(__file__).resolve().parents[2]
 
 
 def pytest_addoption(parser):
-    parser.addoption("--port", default=None, help="COM-порт; по умолчанию поиск USB CDC 0483:5740")
+    parser.addoption("--port", default=None, help="COM port; by default the USB CDC 0483:5740 is searched for")
     parser.addoption("--fw-version", default=None,
-                     help="ожидаемая версия прошивки; по умолчанию FW_VERSION из Core/Inc/main.h")
+                     help="expected firmware version; by default FW_VERSION from Core/Inc/main.h")
     parser.addoption("--expect-git", default=None,
-                     help="ожидаемое описание git в *IDN? (после '+'); не задано — не проверяется")
+                     help="expected git description in *IDN? (after '+'); not checked if not given")
     parser.addoption("--uart", default=None,
-                     help="COM-порт адаптера USART1 (J8); тесты USART1 отложены владельцем")
+                     help="COM port of the USART1 adapter (J8); USART1 tests are deferred")
     parser.addoption("--debug-hex", default=None,
-                     help="hex отладочной сборки для проверки IWDG (DBG:HANG); не задан — тест пропускается")
+                     help="debug build hex for the IWDG check (DBG:HANG); the test is skipped if not given")
     parser.addoption("--release-hex", default=None,
-                     help="hex, который записывается обратно после проверки IWDG")
+                     help="hex written back after the IWDG check")
     parser.addoption("--bench", default="lab", choices=["lab", "hermes"],
-                     help="профиль стенда: lab — все пределы строгие; hermes — плата питается от "
-                          "USB сервера (известная наводка), шумовые пределы дают WARN, а не FAIL")
+                     help="bench profile: lab = all limits strict; hermes = the board is powered from "
+                          "the server USB (known interference), noise limits give WARN instead of FAIL")
     parser.addoption("--noise-log", default=None,
-                     help="файл для списка шумовых предупреждений (профиль hermes)")
+                     help="file for the list of noise warnings (hermes profile)")
     parser.addoption("--reopen-gap", default="5",
-                     help="пауза между закрытием и открытием порта в тесте 20 циклов, с (в прогоне на 12 ч — 60)")
+                     help="pause between closing and reopening the port in the 20-cycle test, s (60 in a 12 h run)")
 
 
 def find_port():
     ports = [p.device for p in list_ports.comports() if (p.vid, p.pid) == VID_PID]
     if len(ports) != 1:
-        pytest.exit(f"ожидался один USB CDC 0483:5740, найдено: {ports}", returncode=3)
+        pytest.exit(f"expected one USB CDC 0483:5740, found: {ports}", returncode=3)
     return ports[0]
 
 
@@ -52,7 +52,7 @@ def fw_version_from_header():
 
 
 class Device:
-    """Обмен строками с прибором: команда -> список строк ответа."""
+    """Line exchange with the instrument: command -> list of reply lines."""
 
     def __init__(self, name, baud=115200):
         self.name = name
@@ -63,8 +63,8 @@ class Device:
     def open(self, baud=None):
         self.port = serial.Serial(self.name, baud or self.baud, timeout=0.05, write_timeout=2)
         time.sleep(0.3)
-        # До 0.7 при открытии порта прибор выдавал приветствие, отчёт АЦП и поток REF до первой
-        # команды; PING останавливает поток у старых версий и безвреден для новых
+        # Before 0.7 the instrument sent a greeting, an ADC report and a REF stream on port open until the first
+        # command; PING stops the stream on old versions and is harmless on new ones
         self.port.write(b"PING\r\n")
         self.read_lines(quiet_s=0.4, total_s=3.0)
         self.port.reset_input_buffer()
@@ -101,7 +101,7 @@ class Device:
 
     def query1(self, cmd: str, **kw):
         lines = self.query(cmd, **kw)
-        assert len(lines) == 1, f"{cmd!r}: ожидалась одна строка, получено {lines}"
+        assert len(lines) == 1, f"{cmd!r}: expected one line, got {lines}"
         return lines[0]
 
 
@@ -133,7 +133,7 @@ def parse_kv(line):
 
 
 class NoiseWarning(UserWarning):
-    """Шумовой предел не выполнен на стенде с известной наводкой (профиль hermes)."""
+    """Noise limit not met on a bench with known interference (hermes profile)."""
 
 
 NOISE_WARNINGS = []
@@ -141,10 +141,10 @@ NOISE_WARNINGS = []
 
 @pytest.fixture
 def noise_limit(request):
-    """Проверка шумового предела: noise_limit(условие, сообщение с цифрами).
+    """Noise limit check: noise_limit(condition, message with numbers).
 
-    Профиль lab — обычный отказ теста. Профиль hermes — предупреждение NoiseWarning с цифрами,
-    тест продолжается; список попадает в --noise-log и в сводку гейта как WARN."""
+    lab profile: a normal test failure. hermes profile: a NoiseWarning with the numbers,
+    the test continues; the list goes to --noise-log and to the gate summary as WARN."""
     soft = request.config.getoption("--bench") == "hermes"
 
     def check(cond, msg):

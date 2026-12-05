@@ -1,7 +1,7 @@
 /*
- * Модульные тесты PINSWEEP (pinsweep.c): расписание шагов и состав таблицы — в ней нет
- * выводов, занятых по схеме ред. 0.8 и периферией модуля (USB, SWD, QSPI, АЦП, 1-Wire,
- * DHT22, USART1, кварцы).
+ * Unit tests of PINSWEEP (pinsweep.c): step schedule and table contents; the table has no
+ * pins used by the rev 0.8 schematic or by module peripherals (USB, SWD, QSPI, ADC, 1-Wire,
+ * DHT22, USART1, crystals).
  */
 #include "minitest.h"
 #include "pinsweep.h"
@@ -12,7 +12,7 @@ typedef struct {
 } pin_t;
 
 static const pin_t busy[] = {
-  { 'A', 0 }, { 'A', 1 }, { 'A', 2 }, { 'A', 3 }, { 'A', 4 }, { 'A', 5 },   /* АЦП */
+  { 'A', 0 }, { 'A', 1 }, { 'A', 2 }, { 'A', 3 }, { 'A', 4 }, { 'A', 5 },   /* ADC */
   { 'A', 9 }, { 'A', 10 },                                                  /* USART1 */
   { 'A', 11 }, { 'A', 12 },                                                 /* USB */
   { 'A', 13 }, { 'A', 14 },                                                 /* SWD */
@@ -20,7 +20,7 @@ static const pin_t busy[] = {
   { 'D', 5 },                                                               /* DHT22 */
   { 'B', 2 }, { 'B', 6 }, { 'D', 11 }, { 'D', 12 }, { 'D', 13 }, { 'E', 2 }, /* QSPI */
   { 'E', 3 },                                                               /* LED_BP */
-  { 'H', 0 }, { 'H', 1 }, { 'C', 14 }, { 'C', 15 },                         /* кварцы */
+  { 'H', 0 }, { 'H', 1 }, { 'C', 14 }, { 'C', 15 },                         /* crystals */
 };
 
 MT_TEST(schedule)

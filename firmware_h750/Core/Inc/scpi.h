@@ -1,11 +1,11 @@
 /*
- * Разбор команд SCPI (основа этапа 4): заголовки с короткой и полной формой мнемоник,
- * необязательные узлы, составные сообщения через «;» (до SCPI_MAX_CMDS команд, относительный
- * путь как в SCPI 1999), параметры (числа, ON/OFF/1/0, перечисления, списки каналов (@...),
- * ROM 1-Wire), очередь ошибок FIFO на SCPI_ERRQ_LEN записей (-350 при переполнении).
+ * SCPI command parser (stage 4 core): headers with short and long mnemonic forms,
+ * optional nodes, compound messages separated by ";" (up to SCPI_MAX_CMDS commands, relative
+ * path as in SCPI 1999), parameters (numbers, ON/OFF/1/0, enumerations, channel lists (@...),
+ * 1-Wire ROM), FIFO error queue of SCPI_ERRQ_LEN entries (-350 on overflow).
  *
- * Модуль не обращается к железу: команды выполняет функция exec, переданная в scpi_init();
- * таблица команд — scpi_table[] (scpi.c). *CLS и :SYSTem:ERRor... обрабатываются здесь же.
+ * The module does not touch hardware: commands are executed by the exec function passed to scpi_init();
+ * the command table is scpi_table[] (scpi.c). *CLS and :SYSTem:ERRor... are handled here.
  */
 #ifndef SCPI_H
 #define SCPI_H
@@ -19,7 +19,7 @@
 #define SCPI_MAX_CH      32
 #define SCPI_TOKEN_LEN   24
 
-/* Коды ошибок SCPI и приборные */
+/* SCPI and instrument error codes */
 #define SCPI_E_NONE          0
 #define SCPI_E_COMMAND       (-100)
 #define SCPI_E_SYNTAX        (-102)
@@ -35,11 +35,11 @@
 #define SCPI_E_QUEUE_OVF     (-350)
 #define SCPI_E_QUERY_INTR    (-410)
 
-/* exec: запрос будет выполнен позже (MEAS?): разбор строки останавливается, ответ —
- * то, что накоплено в resp (с «;» в конце, если он не пуст), плюс данные отложенного запроса */
+/* exec: the query will complete later (MEAS?): line parsing stops, the reply is
+ * whatever has accumulated in resp (with a trailing ";" if not empty) plus the deferred query data */
 #define SCPI_DEFER           1000
 
-/* Идентификаторы команд */
+/* Command identifiers */
 enum {
   SCPI_CMD_IDN = 1, SCPI_CMD_RST, SCPI_CMD_CLS,
   SCPI_CMD_SYST_ERR, SCPI_CMD_SYST_ERR_COUNT,
@@ -59,11 +59,11 @@ enum {
 };
 
 typedef struct {
-  char     type;                 /* 'N' число, 'I' целое, 'B' логическое, 'E' перечисление,
-                                    'L' список каналов, 'R' ROM или NONE */
+  char     type;                 /* 'N' number, 'I' integer, 'B' boolean, 'E' enumeration,
+                                    'L' channel list, 'R' ROM or NONE */
   double   num;                  /* N, I, B (0/1) */
   long     ival;                 /* I, B */
-  int      enum_idx;             /* E: номер варианта */
+  int      enum_idx;             /* E: option index */
   uint8_t  rom[8];               /* R */
   int      rom_none;             /* R: NONE */
   uint16_t ch[SCPI_MAX_CH];      /* L */
@@ -84,16 +84,16 @@ typedef struct {
   int    overflow;
 } scpi_out_t;
 
-/* Дописать к ответу (printf); при нехватке места — overflow */
+/* Append to the reply (printf); sets overflow if out of space */
 void scpi_printf(scpi_out_t *o, const char *fmt, ...);
 
-/* Выполнить команду: 0 — успешно, иначе код ошибки (SCPI_E_* или приборный +NNN) */
+/* Execute a command: 0 = success, otherwise an error code (SCPI_E_* or instrument +NNN) */
 typedef int (*scpi_exec_fn)(void *user, const scpi_cmd_t *c, scpi_out_t *out);
 
 typedef struct {
-  const char *pattern;           /* например ":SYSTem:ERRor[:NEXT]?" */
+  const char *pattern;           /* e.g. ":SYSTem:ERRor[:NEXT]?" */
   int         id;
-  const char *params;            /* спецификация параметров, см. scpi.c */
+  const char *params;            /* parameter spec, see scpi.c */
 } scpi_entry_t;
 
 extern const scpi_entry_t scpi_table[];
@@ -106,17 +106,17 @@ typedef struct {
 } scpi_t;
 
 void scpi_init(scpi_t *s, scpi_exec_fn exec, void *user);
-/* Разобрать и выполнить строку (без терминатора). Ответ на запросы — в resp (через «;»,
- * без CR LF); 1 — есть ответ, 0 — нет, 2 — последний запрос отложен (SCPI_DEFER): resp —
- * начало ответа, остаток команд строки не выполняется. */
+/* Parse and execute a line (without terminator). Query replies go to resp (joined by ";",
+ * no CR LF); 1 = there is a reply, 0 = none, 2 = the last query is deferred (SCPI_DEFER): resp is
+ * the start of the reply, the rest of the line is not executed. */
 int  scpi_input(scpi_t *s, const char *line, char *resp, size_t resp_size);
 void scpi_push_error(scpi_t *s, int code);
-int  scpi_pop_error(scpi_t *s);            /* 0 — очередь пуста */
+int  scpi_pop_error(scpi_t *s);            /* 0 = queue empty */
 int  scpi_error_count(const scpi_t *s);
 const char *scpi_error_str(int code);
-/* Строка похожа на SCPI (начинается с «*» или «:», или известный заголовок) */
+/* Line looks like SCPI (starts with "*" or ":", or a known header) */
 int  scpi_is_scpi(const char *line);
-/* Канал существует: 101..106, 201..208, 301, 302 */
+/* Channel exists: 101..106, 201..208, 301, 302 */
 int  scpi_channel_valid(int ch);
 
 #endif /* SCPI_H */

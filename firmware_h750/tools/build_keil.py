@@ -1,4 +1,4 @@
-"""Сборка прошивки HSL-TMP H750 с помощью Keil Arm Compiler 6 и CMSIS."""
+"""Build the HSL-TMP H750 firmware with Keil Arm Compiler 6 and CMSIS."""
 import argparse
 import os
 from pathlib import Path
@@ -18,9 +18,9 @@ def main():
     parser.add_argument(
         "--toolchain",
         type=Path,
-        help="Каталог с armclang.exe, armlink.exe и fromelf.exe",
+        help="Directory with armclang.exe, armlink.exe and fromelf.exe",
     )
-    parser.add_argument("--pack-root", type=Path, help="Корень пакетов Keil CMSIS")
+    parser.add_argument("--pack-root", type=Path, help="Keil CMSIS pack root")
     args = parser.parse_args()
 
     candidates = [args.toolchain] if args.toolchain else [
@@ -29,12 +29,12 @@ def main():
     ]
     toolchain = next((p for p in candidates if (p / "armclang.exe").is_file()), None)
     if toolchain is None:
-        parser.error("Keil Arm Compiler 6 не найден; укажите --toolchain")
+        parser.error("Keil Arm Compiler 6 not found; use --toolchain")
 
     packs = args.pack_root or Path(os.environ["LOCALAPPDATA"]) / "Arm/Packs"
     cmsis = packs / "ARM/CMSIS/5.9.0/CMSIS/Core/Include"
     if not (cmsis / "cmsis_armclang.h").is_file():
-        parser.error(f"Не найден файл CMSIS: {cmsis / 'cmsis_armclang.h'}")
+        parser.error(f"CMSIS file not found: {cmsis / 'cmsis_armclang.h'}")
 
     makefile_path = ROOT / "Makefile"
     if not makefile_path.is_file():
@@ -47,7 +47,7 @@ def main():
 
     sources = expand(variables["C_SOURCES"]).split()
     includes = expand(variables["C_INCLUDES"]).split()
-    # В CMSIS 5.9.0 актуальный cmsis_armclang.h для Arm Compiler 6
+    # CMSIS 5.9.0 has the current cmsis_armclang.h for Arm Compiler 6
     includes = [f"-I{cmsis}", *includes]
 
     output = ROOT / "build/keil"

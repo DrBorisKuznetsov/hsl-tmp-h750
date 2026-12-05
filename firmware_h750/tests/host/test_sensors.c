@@ -1,13 +1,13 @@
 /*
- * Модульные тесты цифровых датчиков на ПК: проверка блокнота DS18B20, разбор кадра DHT22
- * по меткам спадов, опрос DS18B20 без ожидания (ds_sched.c) на имитации шины 1-Wire.
+ * Host unit tests of the digital sensors: DS18B20 scratchpad check, DHT22 frame decoding
+ * from edge stamps, non-blocking DS18B20 polling (ds_sched.c) on a simulated 1-Wire bus.
  */
 #include <string.h>
 #include "minitest.h"
 #include "sensor_math.h"
 #include "ds_sched.h"
 
-/* Блокнот DS18B20 с верной CRC: raw, config */
+/* DS18B20 scratchpad with a valid CRC: raw, config */
 static void make_sp(uint8_t sp[9], int16_t raw, uint8_t cfg)
 {
   sp[0] = (uint8_t)(raw & 0xFF);
@@ -43,25 +43,25 @@ MT_TEST(ds_check_rejects_por_zero_crc)
   double t = 7.0;
   make_sp(sp, 0x0550, 0x7F);                       /* 85,0 °C */
   MT_ASSERT_EQ_INT(SM_DS_POR, sm_ds18b20_check(sp, 0x28, &raw, &t, NULL));
-  MT_ASSERT_EQ_INT(7, raw);                         /* не изменены */
-  make_sp(sp, 0x00AA, 0x7F);                       /* 85,0 °C у DS18S20 */
+  MT_ASSERT_EQ_INT(7, raw);                         /* unchanged */
+  make_sp(sp, 0x00AA, 0x7F);                       /* 85.0 °C on a DS18S20 */
   MT_ASSERT_EQ_INT(SM_DS_POR, sm_ds18b20_check(sp, 0x10, &raw, &t, NULL));
   MT_ASSERT_EQ_INT(SM_DS_OK, sm_ds18b20_check(sp, 0x28, &raw, &t, NULL));   /* 10,625 °C */
-  memset(sp, 0, 9);                                /* CRC нулей тоже 0 */
+  memset(sp, 0, 9);                                /* CRC of zeros is also 0 */
   MT_ASSERT_EQ_INT(0, sm_crc8_maxim(sp, 9));
   MT_ASSERT_EQ_INT(SM_DS_ZERO, sm_ds18b20_check(sp, 0x28, &raw, &t, NULL));
   make_sp(sp, 0x0198, 0x7F);
   sp[0] ^= 0x01;
   MT_ASSERT_EQ_INT(SM_DS_CRC, sm_ds18b20_check(sp, 0x28, &raw, &t, NULL));
-  memset(sp, 0xFF, 9);                             /* линия в 1, датчик молчит */
+  memset(sp, 0xFF, 9);                             /* line high, sensor silent */
   MT_ASSERT_EQ_INT(SM_DS_CRC, sm_ds18b20_check(sp, 0x28, &raw, &t, NULL));
 }
 
-/* ---------- DHT22 по спадам ---------- */
+/* ---------- DHT22 from falling edges ---------- */
 
-#define TPU 240U   /* тактов на мкс */
+#define TPU 240U   /* ticks per µs */
 
-/* Метки спадов кадра raw[5]: отклик 160 мкс, бит 0 — 77 мкс, бит 1 — 120 мкс */
+/* Edge stamps of a raw[5] frame: response 160 µs, bit 0 = 77 µs, bit 1 = 120 µs */
 static int make_falls(uint32_t *t, const uint8_t raw[5], uint32_t start)
 {
   int n = 0;
@@ -93,7 +93,7 @@ MT_TEST(dht_falls_counter_wrap)
   const uint8_t frame[5] = { 0x02, 0x8C, 0x80, 0x65, 0x73 };   /* 65,2 %, -10,1 °C */
   uint32_t t[48];
   uint8_t raw[5];
-  int n = make_falls(t, frame, 0xFFFFF000U);        /* переполнение CYCCNT внутри кадра */
+  int n = make_falls(t, frame, 0xFFFFF000U);        /* CYCCNT wraps inside the frame */
   MT_ASSERT_EQ_INT(SM_DHT_OK, sm_dht22_from_falls(t, n, TPU, raw));
   MT_ASSERT(memcmp(raw, frame, 5) == 0);
 }
@@ -107,12 +107,12 @@ MT_TEST(dht_falls_errors)
   int n = make_falls(t, frame, 0U);
   MT_ASSERT_EQ_INT(SM_DHT_NO_RESP, sm_dht22_from_falls(t, 0, TPU, raw));
   MT_ASSERT_EQ_INT(SM_DHT_SHORT, sm_dht22_from_falls(t, 30, TPU, raw));
-  t[42] = t[41] + 100U * TPU;                       /* лишний спад (помеха) */
+  t[42] = t[41] + 100U * TPU;                       /* extra edge (noise) */
   MT_ASSERT_EQ_INT(SM_DHT_FRAME, sm_dht22_from_falls(t, 43, TPU, raw));
-  t[10] = t[9] + 30U * TPU;                         /* короткий интервал */
+  t[10] = t[9] + 30U * TPU;                         /* short interval */
   MT_ASSERT_EQ_INT(SM_DHT_FRAME, sm_dht22_from_falls(t, n, TPU, raw));
   n = make_falls(t, frame, 0U);
-  t[1] = t[0] + 60U * TPU;                          /* отклик слишком короткий */
+  t[1] = t[0] + 60U * TPU;                          /* response too short */
   MT_ASSERT_EQ_INT(SM_DHT_FRAME, sm_dht22_from_falls(t, n, TPU, raw));
   n = make_falls(t, bad, 0U);
   MT_ASSERT_EQ_INT(SM_DHT_CRC, sm_dht22_from_falls(t, n, TPU, raw));
@@ -120,7 +120,7 @@ MT_TEST(dht_falls_errors)
 
 MT_TEST(dht_falls_tolerance)
 {
-  /* интервалы бита 0: 65..95 мкс, бита 1: 105..160 мкс — разбираются верно */
+  /* bit 0 intervals 65..95 µs, bit 1 105..160 µs are decoded correctly */
   const uint8_t frame[5] = { 0xAA, 0x55, 0x0F, 0xF0, 0xFE };
   uint32_t t[48];
   uint8_t raw[5];
@@ -138,15 +138,15 @@ MT_TEST(dht_falls_tolerance)
   MT_ASSERT(memcmp(raw, frame, 5) == 0);
 }
 
-/* ---------- имитация шины 1-Wire ---------- */
+/* ---------- simulated 1-Wire bus ---------- */
 
 typedef struct {
   uint8_t rom[8];
   int     bus;
   int16_t raw;
-  int     crc_bad;      /* сколько следующих чтений испортить */
-  int     zero;         /* отвечать нулями */
-  int     por;          /* отвечать 85,0 */
+  int     crc_bad;      /* how many next reads to corrupt */
+  int     zero;         /* answer with zeros */
+  int     por;          /* answer 85.0 */
 } fake_dev_t;
 
 typedef struct {
@@ -156,7 +156,7 @@ typedef struct {
   int        absent[DS_MAX_BUS];
   uint32_t   now;
   uint32_t   conv_start[DS_MAX_BUS];
-  uint32_t   conv_len;          /* мс до готовности */
+  uint32_t   conv_len;          /* ms until ready */
   int        converting[DS_MAX_BUS];
   uint8_t    wr[DS_MAX_BUS][16];
   int        nwr[DS_MAX_BUS];
@@ -210,7 +210,7 @@ static void f_write(void *ctx, int bus, uint8_t b)
         return;
       }
     }
-    memset(f->sp[bus], 0xFF, 9);     /* никто не ответил */
+    memset(f->sp[bus], 0xFF, 9);     /* nobody answered */
     f->rd[bus] = 0;
   }
 }
@@ -244,7 +244,7 @@ static void fake_setup(int ndev, uint32_t conv_len)
   }
 }
 
-/* Прогон цикла с шагом 1 мс: число вызовов ds_poll и длительность, мс */
+/* Run a cycle in 1 ms steps: number of ds_poll calls and duration, ms */
 static int run_cycle(ds_sched_t *d, uint32_t *ms)
 {
   int polls = 0;
@@ -270,9 +270,9 @@ MT_TEST(ds_sched_reads_all_after_wait)
   for (int i = 0; i < 3; i++) MT_ASSERT_EQ_INT(1, ds_add(&d, 0, fb.dev[i].rom));
   run_cycle(&d, &ms);
   MT_ASSERT_EQ_INT(1, (int)d.seq);
-  MT_ASSERT_EQ_INT(1, fb.convert_cmds);             /* одна команда на все датчики */
+  MT_ASSERT_EQ_INT(1, fb.convert_cmds);             /* one command for all sensors */
   MT_ASSERT_EQ_INT(3, fb.reads);
-  MT_ASSERT(ms >= DS_CONV_WAIT_MS);                 /* не раньше 750 мс */
+  MT_ASSERT(ms >= DS_CONV_WAIT_MS);                 /* not earlier than 750 ms */
   MT_ASSERT(ms < DS_CONV_WAIT_MS + 10U);
   for (int i = 0; i < 3; i++) {
     MT_ASSERT_EQ_INT(DS_ST_OK, d.s[i].status);
@@ -287,18 +287,18 @@ MT_TEST(ds_sched_waits_for_slow_conversion_then_timeout)
 {
   ds_sched_t d;
   uint32_t ms;
-  fake_setup(1, 820U);                               /* готов через 820 мс */
+  fake_setup(1, 820U);                               /* ready after 820 ms */
   ds_init(&d, &fops);
   ds_add(&d, 0, fb.dev[0].rom);
   run_cycle(&d, &ms);
   MT_ASSERT_EQ_INT(DS_ST_OK, d.s[0].status);
   MT_ASSERT(d.s[0].conv_ms >= 820U && d.s[0].conv_ms < 830U);
-  fb.conv_len = 5000U;                               /* не готов никогда */
+  fb.conv_len = 5000U;                               /* never ready */
   run_cycle(&d, &ms);
   MT_ASSERT_EQ_INT(DS_ST_TIMEOUT, d.s[0].status);
   MT_ASSERT(ms >= DS_CONV_TIMEOUT_MS && ms < DS_CONV_TIMEOUT_MS + 20U);
   MT_ASSERT_EQ_INT(1, (int)d.bus[0].timeouts);
-  MT_ASSERT_NEAR(25.0, d.s[0].temp_c, 1e-12);       /* последнее верное значение сохранено */
+  MT_ASSERT_NEAR(25.0, d.s[0].temp_c, 1e-12);       /* the last valid value is kept */
   MT_ASSERT_EQ_INT(1, (int)d.s[0].seq);
 }
 
@@ -310,8 +310,8 @@ MT_TEST(ds_sched_crc_retry_once)
   ds_init(&d, &fops);
   ds_add(&d, 0, fb.dev[0].rom);
   ds_add(&d, 0, fb.dev[1].rom);
-  fb.dev[0].crc_bad = 1;                             /* одна ошибка: повтор помогает */
-  fb.dev[1].crc_bad = 2;                             /* две подряд: CRC */
+  fb.dev[0].crc_bad = 1;                             /* one error: the retry helps */
+  fb.dev[1].crc_bad = 2;                             /* two in a row: CRC */
   run_cycle(&d, &ms);
   MT_ASSERT_EQ_INT(DS_ST_OK, d.s[0].status);
   MT_ASSERT_EQ_INT(1, (int)d.s[0].n_retry);
@@ -319,7 +319,7 @@ MT_TEST(ds_sched_crc_retry_once)
   MT_ASSERT_EQ_INT(1, (int)d.s[1].n_retry);
   MT_ASSERT_EQ_INT(1, (int)d.s[1].n_crc);
   MT_ASSERT_EQ_INT(4, fb.reads);
-  run_cycle(&d, &ms);                                /* ошибки кончились */
+  run_cycle(&d, &ms);                                /* errors are over */
   MT_ASSERT_EQ_INT(DS_ST_OK, d.s[1].status);
 }
 
@@ -336,10 +336,10 @@ MT_TEST(ds_sched_rejects_por_and_zero)
   run_cycle(&d, &ms);
   MT_ASSERT_EQ_INT(DS_ST_POR, d.s[0].status);
   MT_ASSERT_EQ_INT(DS_ST_ZERO, d.s[1].status);
-  MT_ASSERT_EQ_INT(0, (int)d.s[0].n_retry);          /* повтор только при ошибке CRC */
+  MT_ASSERT_EQ_INT(0, (int)d.s[0].n_retry);          /* retry only on CRC error */
   MT_ASSERT_EQ_INT(1, (int)d.s[0].n_por);
   MT_ASSERT_EQ_INT(1, (int)d.s[1].n_zero);
-  MT_ASSERT_EQ_INT(0, (int)d.s[0].seq);              /* верного значения не было */
+  MT_ASSERT_EQ_INT(0, (int)d.s[0].seq);              /* there was no valid value */
 }
 
 MT_TEST(ds_sched_bus_low_and_absent)
@@ -351,9 +351,9 @@ MT_TEST(ds_sched_bus_low_and_absent)
   ds_init(&d, &fops);
   ds_add(&d, 0, fb.dev[0].rom);
   ds_add(&d, 1, fb.dev[1].rom);
-  fb.line_low[1] = 1;                                /* шина 1 замкнута на 0 */
+  fb.line_low[1] = 1;                                /* bus 1 shorted to 0 */
   run_cycle(&d, &ms);
-  MT_ASSERT_EQ_INT(DS_ST_OK, d.s[0].status);         /* шина 0 работает */
+  MT_ASSERT_EQ_INT(DS_ST_OK, d.s[0].status);         /* bus 0 works */
   MT_ASSERT_EQ_INT(DS_ST_BUS_LOW, d.s[1].status);
   MT_ASSERT_EQ_INT(1, (int)d.bus[1].bus_low);
   fb.line_low[1] = 0;
@@ -363,7 +363,7 @@ MT_TEST(ds_sched_bus_low_and_absent)
   run_cycle(&d, &ms);
   MT_ASSERT_EQ_INT(DS_ST_NO_PRESENCE, d.s[0].status);
   MT_ASSERT_EQ_INT(DS_ST_NO_PRESENCE, d.s[1].status);
-  MT_ASSERT(ms < 5U);                                /* без ожидания 750 мс */
+  MT_ASSERT(ms < 5U);                                /* no 750 ms wait */
   MT_ASSERT_EQ_INT(1, (int)d.bus[0].no_presence);
 }
 
@@ -373,18 +373,18 @@ MT_TEST(ds_sched_table_limits_and_busy)
   uint8_t rom[8] = { 0x28, 1, 2, 3, 4, 5, 6, 0 };
   fake_setup(1, 100U);
   ds_init(&d, &fops);
-  MT_ASSERT_EQ_INT(0, ds_start(&d, 0));              /* нет датчиков */
+  MT_ASSERT_EQ_INT(0, ds_start(&d, 0));              /* no sensors */
   for (int i = 0; i < DS_MAX_SENSORS; i++) {
     MT_ASSERT_EQ_INT(1, ds_add(&d, 0, rom));
   }
-  MT_ASSERT_EQ_INT(0, ds_add(&d, 0, rom));           /* 16 — предел */
+  MT_ASSERT_EQ_INT(0, ds_add(&d, 0, rom));           /* 16 is the limit */
   MT_ASSERT_EQ_INT(0, ds_add(&d, 2, rom));
   d.count = 1;
   memcpy(d.s[0].rom, fb.dev[0].rom, 8);
   MT_ASSERT_EQ_INT(1, ds_start(&d, 0));
-  MT_ASSERT_EQ_INT(0, ds_start(&d, 0));              /* уже идёт */
+  MT_ASSERT_EQ_INT(0, ds_start(&d, 0));              /* already running */
   ds_clear(&d);
-  MT_ASSERT_EQ_INT(1, d.count);                      /* во время цикла не очищается */
+  MT_ASSERT_EQ_INT(1, d.count);                      /* not cleared during a cycle */
 }
 
 int main(void)

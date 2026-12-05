@@ -1,9 +1,9 @@
 <#
-  Не даёт ПК уснуть, пока работает указанный процесс (например, прогон soak.py).
-  Глобальные настройки питания не меняются: запрос SYSTEM через SetThreadExecutionState
-  действует, пока жив этот процесс, и снимается при выходе.
+  Keeps the PC from sleeping while the given process runs (e.g. a soak.py run).
+  Global power settings are not changed: the SYSTEM request via SetThreadExecutionState
+  lasts while this process lives and is released on exit.
 
-  powershell -ExecutionPolicy Bypass -File tools\keep_awake.ps1 -WatchPid <PID> [-Log файл]
+  powershell -ExecutionPolicy Bypass -File tools\keep_awake.ps1 -WatchPid <PID> [-Log file]
 #>
 param(
   [Parameter(Mandatory = $true)][int]$WatchPid,

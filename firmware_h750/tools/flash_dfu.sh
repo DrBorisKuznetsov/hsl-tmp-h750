@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Запись прошивки через USB DFU (Linux, dfu-util). Аналог tools/flash_dfu.ps1.
+# Flash the firmware over USB DFU (Linux, dfu-util). Counterpart of tools/flash_dfu.ps1.
 #   tools/flash_dfu.sh [-p /dev/ttyACM0] [-b build/release/hsl_tmp_h750.bin]
-# Прибор переводится в загрузчик командой DFU по USB CDC; если порт не найден, ожидается, что
-# плата уже в режиме DFU (BOOT0). Запись с 0x08000000, затем :leave — запуск прошивки.
-# Нужны: dfu-util, правило udev для 0483:df11 и 0483:5740 (tools/hermes_root_setup.sh).
+# The instrument is switched to the bootloader by the DFU command over USB CDC; if no port is found, the
+# board is expected to be in DFU mode already (BOOT0). Writes at 0x08000000, then :leave starts the firmware.
+# Needs: dfu-util, a udev rule for 0483:df11 and 0483:5740 (tools/hermes_root_setup.sh).
 set -euo pipefail
 
 PORT=""
@@ -43,7 +43,7 @@ time.sleep(0.5)
 try:
     print(s.read(200).decode(errors="replace").strip())
 except serial.SerialException:
-    print("(port gone: device left for DFU)")   # Linux: чтение из исчезнувшего порта
+    print("(port gone: device left for DFU)")   # Linux: reading from a vanished port
 try:
     s.close()
 except serial.SerialException:
@@ -59,9 +59,9 @@ done
 dfu-util -l 2>/dev/null | grep -q "0483:df11" || { echo "DFU device 0483:df11 not found"; exit 3; }
 echo "DFU device present after $(echo "$(date +%s.%N) - $t0" | bc 2>/dev/null || echo '?') s"
 
-# После :leave загрузчик ST сразу запускает прошивку и не отвечает на последний get_status:
-# dfu-util сообщает «Error during download get_status» и выходит с ошибкой. Признак успеха —
-# «File downloaded successfully»; дальше проверяется возврат порта и *IDN?.
+# After :leave the ST bootloader starts the firmware at once and does not answer the last get_status:
+# dfu-util reports "Error during download get_status" and exits with an error. Success is indicated by
+# "File downloaded successfully"; then the port return and *IDN? are checked.
 DFU_LOG="$(mktemp)"
 set +e
 dfu-util -a 0 -d 0483:df11 -s 0x08000000:leave -D "$BIN" 2>&1 | tee "$DFU_LOG"

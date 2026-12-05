@@ -1,7 +1,7 @@
 /*
- * Модульные тесты хранения калибровок (cal_store.c) на эмуляции NOR-flash в ОЗУ:
- * стирание в 0xFF, программирование только сбрасывает биты, отказ питания посреди записи,
- * ошибки операций, искажение битов, перенос номера.
+ * Unit tests of calibration storage (cal_store.c) on a RAM emulation of NOR flash:
+ * erase to 0xFF, programming only clears bits, power loss in the middle of a write,
+ * operation errors, bit corruption, sequence wraparound.
  */
 #include <string.h>
 #include "minitest.h"
@@ -10,7 +10,7 @@
 typedef struct {
   uint8_t mem[2 * CAL_SECTOR_SIZE];
   int     fail_read, fail_erase, fail_program;
-  long    program_budget;     /* < 0 — без ограничения; иначе байт до «отказа питания» */
+  long    program_budget;     /* < 0 = unlimited; otherwise bytes until "power loss" */
   int     erases, programs;
 } emu_t;
 
@@ -37,10 +37,10 @@ static int emu_program(void *ctx, uint32_t addr, const uint8_t *buf, size_t len)
   if (e->fail_program || addr + len > sizeof(e->mem)) return -1;
   for (size_t i = 0; i < len; i++) {
     if (e->program_budget == 0) {
-      return 0;                       /* питание пропало: остаток не записан, ошибки не видно */
+      return 0;                       /* power lost: the rest is not written, no error visible */
     }
     if (e->program_budget > 0) e->program_budget--;
-    e->mem[addr + i] &= buf[i];       /* NOR: только 1 -> 0 */
+    e->mem[addr + i] &= buf[i];       /* NOR: only 1 -> 0 */
   }
   e->programs++;
   return 0;
@@ -100,7 +100,7 @@ MT_TEST(pack_unpack_roundtrip)
   MT_ASSERT_EQ_INT(230, (int)n);
   cal_unpack(&b, buf, n);
   MT_ASSERT(same(&a, &b));
-  MT_ASSERT_EQ_INT(0, (int)cal_pack(&a, buf, 100));     /* не помещается */
+  MT_ASSERT_EQ_INT(0, (int)cal_pack(&a, buf, 100));     /* does not fit */
 }
 
 MT_TEST(unpack_short_record_fills_defaults)
@@ -109,13 +109,13 @@ MT_TEST(unpack_short_record_fills_defaults)
   uint8_t buf[CAL_PAYLOAD_MAX];
   sample(&a, 3);
   cal_pack(&a, buf, sizeof(buf));
-  cal_unpack(&b, buf, 48);                              /* только rtop */
+  cal_unpack(&b, buf, 48);                              /* rtop only */
   cal_defaults(&def);
   MT_ASSERT_NEAR(a.rtop[5], b.rtop[5], 0);
   MT_ASSERT_NEAR(def.beta[0], b.beta[0], 0);
   MT_ASSERT_EQ_INT(def.scan_mask, b.scan_mask);
   MT_ASSERT_EQ_INT(5, b.nplc);
-  /* запись 0.11 (213 байт, без полей поправки АЦП): поправка по умолчанию, выключена */
+  /* a 0.11 record (213 bytes, without the ADC correction fields): correction defaults to off */
   cal_unpack(&b, buf, 213);
   MT_ASSERT_EQ_INT(a.scan_mask, b.scan_mask);
   MT_ASSERT_NEAR(def.adc_cs, b.adc_cs, 0);
@@ -186,7 +186,7 @@ MT_TEST(power_loss_during_program_keeps_old)
   sample(&a1, 1);
   cal_store(&fl, &st, &a1);
   sample(&a2, 2);
-  int cuts[] = { 0, 1, 11, 12, 100, 227, 228 };          /* запись 229 байт */
+  int cuts[] = { 0, 1, 11, 12, 100, 227, 228 };          /* 229-byte record */
   for (size_t i = 0; i < sizeof(cuts) / sizeof(cuts[0]); i++) {
     emu.program_budget = cuts[i];
     MT_ASSERT_EQ_INT(CAL_ERR_VERIFY, cal_store(&fl, &st, &a2));
@@ -197,7 +197,7 @@ MT_TEST(power_loss_during_program_keeps_old)
     MT_ASSERT(same(&a1, &b));
     MT_ASSERT_EQ_INT(0, s2.slot);
   }
-  /* после восстановления питания запись проходит */
+  /* after power returns the write succeeds */
   MT_ASSERT_EQ_INT(CAL_OK, cal_store(&fl, &st, &a2));
   MT_ASSERT_EQ_INT(CAL_OK, cal_load(&fl, &st, &b));
   MT_ASSERT(same(&a2, &b));
@@ -219,7 +219,7 @@ MT_TEST(erase_or_program_error_reported)
   emu.fail_program = 1;
   MT_ASSERT_EQ_INT(CAL_ERR_IO, cal_store(&fl, &st, &a));
   emu.fail_program = 0;
-  MT_ASSERT_EQ_INT(0, st.slot);                          /* текущая не изменилась */
+  MT_ASSERT_EQ_INT(0, st.slot);                          /* the current copy did not change */
   MT_ASSERT_EQ_INT(CAL_OK, cal_load(&fl, &st, &b));
   MT_ASSERT(same(&a, &b));
 }
@@ -247,17 +247,17 @@ MT_TEST(bitflip_falls_back_to_other_copy)
   cal_store(&fl, &st, &a1);       /* A, seq 1 */
   sample(&a2, 2);
   cal_store(&fl, &st, &a2);       /* B, seq 2 */
-  emu.mem[CAL_SECTOR_SIZE + CAL_HDR_SIZE + 5] ^= 0x10;   /* искажение в B */
+  emu.mem[CAL_SECTOR_SIZE + CAL_HDR_SIZE + 5] ^= 0x10;   /* corruption in B */
   memset(&st, 0, sizeof(st));
   MT_ASSERT_EQ_INT(CAL_OK, cal_load(&fl, &st, &b));
   MT_ASSERT(same(&a1, &b));
   MT_ASSERT_EQ_INT(0, st.slot);
   MT_ASSERT_EQ_INT(0, st.valid[1]);
-  /* следующая запись идёт в B (не в текущую A) и чинит её */
+  /* the next write goes to B (not to the current A) and repairs it */
   MT_ASSERT_EQ_INT(CAL_OK, cal_store(&fl, &st, &a2));
   MT_ASSERT_EQ_INT(1, st.slot);
   MT_ASSERT_EQ_INT(2, (int)st.seq);
-  /* искажены обе — значения по умолчанию */
+  /* both corrupted: defaults */
   emu.mem[CAL_HDR_SIZE + 1] ^= 0x01;
   emu.mem[CAL_SECTOR_SIZE + CAL_HDR_SIZE + 1] ^= 0x01;
   MT_ASSERT_EQ_INT(CAL_EMPTY, cal_load(&fl, &st, &b));
@@ -299,13 +299,13 @@ MT_TEST(header_checks)
   cal_store(&fl, &st, &a);
   uint8_t keep[CAL_HDR_SIZE];
   memcpy(keep, emu.mem, CAL_HDR_SIZE);
-  emu.mem[4] = 2;                                        /* другая версия */
+  emu.mem[4] = 2;                                        /* another version */
   MT_ASSERT_EQ_INT(CAL_EMPTY, cal_load(&fl, &st, &b));
   memcpy(emu.mem, keep, CAL_HDR_SIZE);
-  emu.mem[6] = 0xFF; emu.mem[7] = 0x7F;                  /* длина больше предела */
+  emu.mem[6] = 0xFF; emu.mem[7] = 0x7F;                  /* length above the limit */
   MT_ASSERT_EQ_INT(CAL_EMPTY, cal_load(&fl, &st, &b));
   memcpy(emu.mem, keep, CAL_HDR_SIZE);
-  emu.mem[0] ^= 0xFF;                                    /* магия */
+  emu.mem[0] ^= 0xFF;                                    /* magic */
   MT_ASSERT_EQ_INT(CAL_EMPTY, cal_load(&fl, &st, &b));
   memcpy(emu.mem, keep, CAL_HDR_SIZE);
   MT_ASSERT_EQ_INT(CAL_OK, cal_load(&fl, &st, &b));
@@ -319,7 +319,7 @@ MT_TEST(seq_wraparound)
   memset(&st, 0, sizeof(st));
   cal_load(&fl, &st, &b);
   sample(&a1, 1);
-  st.slot = 1;                    /* как будто текущая — B с номером 0xFFFFFFFE */
+  st.slot = 1;                    /* as if the current copy were B with number 0xFFFFFFFE */
   st.seq = 0xFFFFFFFEUL;
   cal_store(&fl, &st, &a1);       /* A, seq 0xFFFFFFFF */
   sample(&a2, 2);
@@ -349,8 +349,8 @@ MT_TEST(erase_all)
 
 MT_TEST(random_power_loss_stress)
 {
-  /* 2000 записей, каждая третья обрывается в случайном месте: после каждой попытки
-   * читается либо новое, либо последнее удачно записанное значение */
+  /* 2000 writes, every third cut at a random point: after each attempt
+   * either the new value or the last successfully written one is read */
   cal_state_t st;
   cal_data_t a, last, b;
   uint32_t rnd = 12345;

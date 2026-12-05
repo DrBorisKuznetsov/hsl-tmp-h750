@@ -1,6 +1,6 @@
-"""Сводка по файлам tools/roomlog.py: по суткам мин/макс/среднее каждого канала и пропуски.
+"""Summary of tools/roomlog.py files: per-day min/max/mean of each channel and gaps.
 
-Пропуск — интервал между соседними строками больше 2,5 номинальных (--interval).
+A gap is an interval between adjacent rows longer than 2.5 nominal intervals (--interval).
 python tools/roomlog_summary.py [--dir ~/roomlog] [--interval 10]
 """
 import argparse
@@ -16,11 +16,11 @@ def summarize(path, interval):
     with open(path, encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     if not rows:
-        return f"{os.path.basename(path)}: пусто"
+        return f"{os.path.basename(path)}: empty"
     ts = [float(r["unix"]) for r in rows]
     gaps = [(b - a) for a, b in zip(ts, ts[1:]) if b - a > 2.5 * interval]
-    out = [f"{os.path.basename(path)}: строк {len(rows)}, {rows[0]['local'][11:19]}–{rows[-1]['local'][11:19]}, "
-           f"пропусков {len(gaps)} (всего {sum(gaps):.0f} с)"]
+    out = [f"{os.path.basename(path)}: {len(rows)} rows, {rows[0]['local'][11:19]}–{rows[-1]['local'][11:19]}, "
+           f"{len(gaps)} gaps ({sum(gaps):.0f} s in total)"]
     for ch in CHANNELS:
         v = [float(r[ch]) for r in rows if r.get(ch, "") not in ("", None)]
         if not v:
@@ -29,7 +29,7 @@ def summarize(path, interval):
         sd = statistics.pstdev(v)
         out.append(f"  {ch:7s} n={len(v):6d}  min={min(v):.{nd}f}  max={max(v):.{nd}f}  "
                    f"mean={statistics.fmean(v):.{nd}f}  sd={sd:.{nd}f}")
-    out.append(f"  прошивка: {', '.join(sorted({r['fw'] for r in rows}))}; RESET: "
+    out.append(f"  firmware: {', '.join(sorted({r['fw'] for r in rows}))}; RESET: "
                f"{', '.join(sorted({r['reset'] for r in rows}))}")
     return "\n".join(out)
 
@@ -42,7 +42,7 @@ def main():
     d = os.path.expanduser(a.dir)
     files = sorted(glob.glob(os.path.join(d, "roomlog_*.csv")))
     if not files:
-        print(f"нет файлов в {d}")
+        print(f"no files in {d}")
         return 1
     for p in files:
         print(summarize(p, a.interval))
@@ -54,7 +54,7 @@ def main():
         for l in lines:
             k = l.split(" ", 2)[1] if " " in l else l
             kinds[k] = kinds.get(k, 0) + 1
-        print("события: " + ", ".join(f"{k} {n}" for k, n in sorted(kinds.items())))
+        print("events: " + ", ".join(f"{k} {n}" for k, n in sorted(kinds.items())))
     return 0
 
 

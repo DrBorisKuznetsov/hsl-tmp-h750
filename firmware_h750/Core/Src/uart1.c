@@ -1,20 +1,20 @@
 /*
- * USART1: приём кольцевым DMA, передача по прерыванию (см. uart1.h).
+ * USART1: circular DMA reception, interrupt-driven transmission (see uart1.h).
  *
- * Приём: DMA1 Stream0, запрос DMAMUX USART1_RX (41), кольцевой режим, буфер
- * UART_RX_DMA_SIZE байт в AXI SRAM (DTCM для DMA1 недоступна). Основной цикл читает
- * буфер по указателю записи DMA (NDTR). Полные обороты считаются в прерывании TC,
- * поэтому отставание чтения больше чем на буфер обнаруживается и учитывается в rx_lost.
+ * Reception: DMA1 Stream0, DMAMUX request USART1_RX (41), circular mode, buffer of
+ * UART_RX_DMA_SIZE bytes in AXI SRAM (DTCM is not reachable by DMA1). The main loop reads
+ * the buffer up to the DMA write pointer (NDTR). Full turns are counted in the TC interrupt,
+ * so a reader lagging by more than the buffer is detected and counted in rx_lost.
  *
- * Ошибки кадра и шума (FE, NE) вызывают прерывание USART (EIE): номер байта с ошибкой
- * запоминается, при чтении этот байт помечается, и строка с ним отбрасывается.
- * D-кэш не включён, поэтому согласование кэша с DMA не требуется.
+ * Framing and noise errors (FE, NE) raise the USART interrupt (EIE): the index of the bad byte
+ * is stored, the byte is flagged when read, and the line containing it is dropped.
+ * The D-cache is not enabled, so no cache maintenance for DMA is needed.
  */
 #include "main.h"
 #include "uart1.h"
 #include "ringbuf.h"
 
-#define UART_RX_DMA_SIZE  1024U     /* степень двойки */
+#define UART_RX_DMA_SIZE  1024U     /* power of two */
 #define UART_TX_SIZE      2048U
 #define UART_ERRMARKS     8U
 
@@ -24,11 +24,11 @@ static volatile uint8_t rx_dma[UART_RX_DMA_SIZE];
 static uint8_t   tx_storage[UART_TX_SIZE];
 static ringbuf_t tx_rb;
 
-static volatile uint32_t dma_wraps;        /* полные обороты кольца DMA */
-static uint32_t rd_abs;                    /* прочитано байт всего */
+static volatile uint32_t dma_wraps;        /* full turns of the DMA ring */
+static uint32_t rd_abs;                    /* total bytes read */
 
 static volatile uint16_t errmark[UART_ERRMARKS];
-static volatile uint32_t errmark_head;     /* пишет прерывание */
+static volatile uint32_t errmark_head;     /* written by the interrupt */
 static uint32_t errmark_tail;
 
 static volatile uart1_stats_t st;
@@ -48,7 +48,7 @@ void uart1_init(void)
   __HAL_RCC_USART1_CLK_ENABLE();
   __HAL_RCC_DMA1_CLK_ENABLE();
 
-  /* PA9 TX, PA10 RX; RX с подтяжкой вверх, чтобы висящий вход не давал мусор */
+  /* PA9 TX, PA10 RX; RX with pull-up so a floating input produces no garbage */
   g.Pin = GPIO_PIN_9;
   g.Mode = GPIO_MODE_AF_PP;
   g.Pull = GPIO_NOPULL;
@@ -66,7 +66,7 @@ void uart1_init(void)
   uint32_t pclk2 = HAL_RCC_GetPCLK2Freq();
   USART1->BRR = (pclk2 + 57600U) / 115200U;
 
-  /* DMA1 Stream0 <- USART1_RX, кольцо, периферия -> память, байты */
+  /* DMA1 Stream0 <- USART1_RX, circular, peripheral -> memory, bytes */
   DMA_Stream_TypeDef *s = DMA1_Stream0;
   s->CR = 0U;
   while (s->CR & DMA_SxCR_EN) {}
@@ -76,7 +76,7 @@ void uart1_init(void)
   s->PAR = (uint32_t)&USART1->RDR;
   s->M0AR = (uint32_t)rx_dma;
   s->NDTR = UART_RX_DMA_SIZE;
-  s->FCR = 0U;                                   /* прямой режим */
+  s->FCR = 0U;                                   /* direct mode */
   s->CR = DMA_SxCR_MINC | DMA_SxCR_CIRC | DMA_SxCR_TCIE | DMA_SxCR_PL_1;
   s->CR |= DMA_SxCR_EN;
 
@@ -112,7 +112,7 @@ void USART1_IRQHandler(void)
     if (isr & USART_ISR_NE)  st.ne++;
     if (isr & USART_ISR_PE)  st.pe++;
     if (isr & (USART_ISR_FE | USART_ISR_NE | USART_ISR_PE)) {
-      /* байт с ошибкой уже передан DMA: он последний записанный */
+      /* the bad byte has already been moved by DMA: it is the last one written */
       uint32_t pos = UART_RX_DMA_SIZE - DMA1_Stream0->NDTR;
       uint32_t h = errmark_head;
       errmark[h % UART_ERRMARKS] = (uint16_t)((pos - 1U) & (UART_RX_DMA_SIZE - 1U));
@@ -130,7 +130,7 @@ void USART1_IRQHandler(void)
   }
 }
 
-/* Сколько байт записал DMA с начала работы */
+/* Bytes written by DMA since start */
 static uint32_t dma_written(void)
 {
   uint32_t w1, w2, ndtr;
@@ -140,7 +140,7 @@ static uint32_t dma_written(void)
     w2 = dma_wraps;
   } while (w1 != w2);
   uint32_t abs = w1 * UART_RX_DMA_SIZE + (UART_RX_DMA_SIZE - ndtr);
-  /* NDTR уже перезагрузился, а прерывание TC ещё не обработано */
+  /* NDTR has reloaded but the TC interrupt has not been handled yet */
   if (abs + UART_RX_DMA_SIZE / 2U < rd_abs) {
     abs += UART_RX_DMA_SIZE;
   }
@@ -154,7 +154,7 @@ int uart1_getc(int *err)
     return -1;
   }
   if (wr - rd_abs > UART_RX_DMA_SIZE) {
-    /* чтение отстало больше чем на оборот: старые данные затёрты */
+    /* the reader fell behind by more than a turn: old data overwritten */
     st.rx_lost += (wr - rd_abs) - UART_RX_DMA_SIZE;
     rd_abs = wr - UART_RX_DMA_SIZE;
     errmark_tail = errmark_head;
@@ -173,12 +173,12 @@ int uart1_getc(int *err)
     }
     uint32_t d = ((uint32_t)errmark[errmark_tail % UART_ERRMARKS] - idx) & (UART_RX_DMA_SIZE - 1U);
     if (d == 0U) {
-      *err = 1;               /* ошибка на этом байте */
+      *err = 1;               /* error on this byte */
       errmark_tail++;
     } else if (d > UART_RX_DMA_SIZE / 2U) {
-      errmark_tail++;         /* отметка позади чтения (устарела) */
+      errmark_tail++;         /* mark behind the reader (stale) */
     } else {
-      break;                  /* отметка впереди: ещё не дошли */
+      break;                  /* mark ahead: not reached yet */
     }
   }
   return c;

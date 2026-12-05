@@ -11,19 +11,19 @@
     },
     {
       "name": "debug",
-      "displayName": "Debug (-Og, для отладки)",
+      "displayName": "Debug (-Og, for debugging)",
       "inherits": "base",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
     },
     {
       "name": "release",
-      "displayName": "Release (-Os, для прибора)",
+      "displayName": "Release (-Os, for the instrument)",
       "inherits": "base",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     },
     {
       "name": "host",
-      "displayName": "Модульные тесты на ПК (VS2022, MSVC)",
+      "displayName": "Host unit tests (VS2022, MSVC)",
       "generator": "Visual Studio 17 2022",
       "architecture": "x64",
       "binaryDir": "${sourceDir}/build/host",

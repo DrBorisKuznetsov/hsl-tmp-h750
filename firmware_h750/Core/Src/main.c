@@ -1,55 +1,55 @@
 /*
- * HSL-TMP — многоканальный термометр стенда MLCC
- * Прошивка H750: связь с ПК, каналы АЦП, 1-Wire (DS18B20), DHT22.
+ * HSL-TMP multichannel thermometer for the MLCC test bench
+ * H750 firmware: host link, ADC channels, 1-Wire (DS18B20), DHT22.
  *
- * Модуль: WeAct MiniSTM32H7xx (STM32H750VBT6), кварц 25 МГц, ред. схемы 0.6–0.8.
+ * Module: WeAct MiniSTM32H7xx (STM32H750VBT6), 25 MHz crystal, schematic rev 0.6–0.8.
  *
- * Каналы связи (оба работают одновременно, команды одинаковые, ответ — только в тот
- * канал, откуда пришла команда):
- *   - USB CDC через штатный USB-C модуля (OTG FS, PA11/PA12);
- *   - USART1: PA9 TX, PA10 RX, 115200 8N1, разъём J8 (приём через DMA).
+ * Host links (both active at once, same commands, the reply goes only to the
+ * link the command came from):
+ *   - USB CDC over the module's USB-C (OTG FS, PA11/PA12);
+ *   - USART1: PA9 TX, PA10 RX, 115200 8N1, connector J8 (DMA reception).
  *
- * Тактирование (как в примерах WeAct): HSE 25 МГц -> PLL1: /5 *96 = 480 МГц VCO,
- *   P/2 = 240 МГц SYSCLK, Q/10 = 48 МГц USB; HCLK 120 МГц, VOS2.
- *   Если кварц не запустился: HSI 64 МГц, USB от HSI48 с подстройкой CRS по SOF.
+ * Clocks (as in the WeAct examples): HSE 25 MHz -> PLL1: /5 *96 = 480 MHz VCO,
+ *   P/2 = 240 MHz SYSCLK, Q/10 = 48 MHz USB; HCLK 120 MHz, VOS2.
+ *   If the crystal does not start: HSI 64 MHz, USB from HSI48 trimmed by CRS on SOF.
  *
- * Команды (строка до 127 символов, окончание CR или LF, регистр не важен):
+ * Commands (line up to 127 characters, terminated by CR or LF, case-insensitive):
  *   *IDN?  INFO?  USB?  COMM?  FAULT?  ADC?  REF?  OW?  TEMP?  DHT?  DFU  PING  HELP
- *   временные (0.8): NTC?  NPLC? / NPLC n  LINE? / LINE 50|60  RTOP? / RTOP ch ohm
+ *   temporary (0.8): NTC?  NPLC? / NPLC n  LINE? / LINE 50|60  RTOP? / RTOP ch ohm
  *                    ADCDIAG? / ADCDIAG RESET  OVS? / OVS n  ADCCAL
- *   сервисные (6): LEDTEST [MEAS [s]] — D2 горит s с (5 по умолчанию, до 600);
- *                  GPIO? — MODER/ODR/IDR выводов PD1 (D2) и PE3 (LED_BP)
- *                  PINSWEEP — по 5 с 1 на свободных выводах P1-13..P1-22 (pinsweep.h)
- *                  CALCORRUPT A|B — испортить копию калибровок во flash (испытание этапа 5)
- *   отладочная сборка: DBG:HANG — зависание для проверки сторожевого таймера.
+ *   service (6): LEDTEST [MEAS [s]]: D2 on for s seconds (default 5, up to 600);
+ *                  GPIO?: MODER/ODR/IDR of pins PD1 (D2) and PE3 (LED_BP)
+ *                  PINSWEEP: 1 for 5 s on each free pin P1-13..P1-22 (pinsweep.h)
+ *                  CALCORRUPT A|B: corrupt a calibration copy in flash (stage 5 test)
+ *   debug build: DBG:HANG hangs to test the watchdog.
  *
- * Основной цикл не ждёт: длинные измерения (серии АЦП, 1-Wire, DHT22) выполняются
- * заданиями по шагам, пока остальные каналы обслуживаются. Пока задание канала не
- * закончено, следующие команды этого канала ждут в буфере приёма.
+ * The main loop never blocks: long measurements (ADC series, 1-Wire, DHT22) run as
+ * step-by-step jobs while the other links are served. Until a link's job is
+ * finished, further commands of that link wait in the receive buffer.
  *
- * 0.8: измерительный движок (adc_engine.c): ADC1 запускается TIM6 от HSE, отсчёты через
- *      DMA, окно ровно NPLC периодов сети (1, 2, 5, 10; по умолчанию 5), непрерывный опрос
- *      T1..T5, REF и VREFINT, кэш последнего цикла; отношение (код + 0,5) / 65536; NTC по
- *      модели BETA, состояние каналов OK/OPEN/SHORT/DRIFT; ADC? и REF? поверх движка.
+ * 0.8: measurement engine (adc_engine.c): ADC1 triggered by TIM6 from HSE, samples via
+ *      DMA, window of exactly NPLC mains periods (1, 2, 5, 10; default 5), continuous scan of
+ *      T1..T5, REF and VREFINT, cache of the last cycle; ratio (code + 0.5) / 65536; NTC by
+ *      the BETA model, channel states OK/OPEN/SHORT/DRIFT; ADC? and REF? on top of the engine.
  *
- * 0.7: неблокирующий основной цикл и задания измерений; USART1 — приём кольцевым DMA,
- *      передача по прерыванию, счёт ошибок; USB CDC — передача без ожидания, вывод только
- *      при открытом порту (DTR), приём без потерь; строка 128 байт; ничего не выводится
- *      без запроса (нет приветствия, отчёта АЦП и потока REF при открытии порта, нет
- *      строки запуска USART1); IWDG 1 с, причина сброса в INFO? и FAULT?; команда COMM?.
+ * 0.7: non-blocking main loop and measurement jobs; USART1 with circular DMA reception,
+ *      interrupt-driven transmission, error counters; USB CDC non-blocking transmission, output only
+ *      while the port is open (DTR), lossless reception; 128-byte line; nothing is sent
+ *      unsolicited (no greeting, ADC report or REF stream on port open, no
+ *      USART1 startup line); IWDG 1 s, reset cause in INFO? and FAULT?; COMM? command.
  *
- * 0.6: версия с описанием git в *IDN? (0.6+<git>) и строка FW= в INFO?;
- *      вычисления вынесены в sensor_math.c (модульные тесты на ПК).
+ * 0.6: git description in *IDN? (0.6+<git>) and FW= line in INFO?;
+ *      computations moved to sensor_math.c (host unit tests).
  *
- * 0.5: опрос датчика влажности и температуры DHT22 на PD5 (команда DHT?).
+ * 0.5: DHT22 humidity and temperature sensor on PD5 (DHT? command).
  *
- * 0.4: шина 1-Wire и датчик DS18B20 на PB10 (OW?, TEMP?); прямая настройка USART1.
+ * 0.4: 1-Wire bus and DS18B20 on PB10 (OW?, TEMP?); direct USART1 setup.
  *
- * 0.3: измерение каналов АЦП (ADC?, REF?), VDDA по VREFINT; команда DFU — переход
- *      во встроенный загрузчик ST без кнопок.
+ * 0.3: ADC channel measurement (ADC?, REF?), VDDA from VREFINT; DFU command jumps
+ *      to the ST system bootloader without buttons.
  *
- * 0.2: ответы USB передаются частями не длиннее 62 байт; INFO? — две строки;
- *      перехват HardFault с выводом причины после перезапуска (FAULT?).
+ * 0.2: USB replies are sent in chunks of at most 62 bytes; INFO? prints two lines;
+ *      HardFault capture with the cause reported after restart (FAULT?).
  */
 #include "main.h"
 #include "usb_device.h"
@@ -76,12 +76,12 @@
 #include <stdarg.h>
 #include <math.h>
 
-/* Источник тактирования USB, выбирается в SystemClock_Config, читается в usbd_conf.c */
+/* USB clock source, chosen in SystemClock_Config, read in usbd_conf.c */
 int usb_clock_from_hsi48;
 
 #define WDG_TIMEOUT_MS   1000U
-/* Следующая строка канала разбирается, только если в очереди передачи есть место на самый
- * длинный ответ (ADC? — около 650 байт): ответы не теряются, а ПК ждёт (USB — NAK) */
+/* The next line of a link is parsed only if the transmit queue has room for the
+ * longest reply (ADC? is about 650 bytes): replies are never lost, the host waits (USB NAK) */
 #define TX_RESERVE       1024U
 
 static int  hse_ok;
@@ -90,19 +90,19 @@ static volatile int dfu_pending;
 static ow_dev_t ow_devs[OW_MAX_DEV];
 static int  ow_count;
 static ds_sched_t ds;
-static led_logic_t led;          /* индикация D2 (этап 6, раздел 7.3 спецификации) */
-static uint32_t led_test_t0;     /* LEDTEST: 0 — нет; иначе время начала */
-static uint32_t led_test_ms;     /* LEDTEST: сколько держать D2 включённым */
+static led_logic_t led;          /* D2 indication (stage 6) */
+static uint32_t led_test_t0;     /* LEDTEST: 0 = off; otherwise start time */
+static uint32_t led_test_ms;     /* LEDTEST: how long to keep D2 on */
 
-/* PINSWEEP (pinsweep.h): 0 — не идёт; иначе время начала */
+/* PINSWEEP (pinsweep.h): 0 = not running; otherwise start time */
 static uint32_t sweep_t0;
 static int      sweep_step = -1;
 static int      sweep_ch;
 static struct {
-  uint32_t moder, otyper, pupdr, odr;   /* биты вывода до проверки */
+  uint32_t moder, otyper, pupdr, odr;   /* pin bits before the test */
 } sweep_save[16];
 
-/* Запись «горит/погашен» с учётом полярности (main.h) */
+/* Write on/off taking polarity into account (main.h) */
 static void led_write_meas(int on)
 {
   HAL_GPIO_WritePin(LED_MEAS_PORT, LED_MEAS_PIN,
@@ -115,13 +115,13 @@ static void led_write_bp(int on)
                     led_pin_level(on, LED_BP_ACTIVE_HIGH) ? GPIO_PIN_SET : GPIO_PIN_RESET);
 }
 
-/* Статистика основного цикла */
+/* Main loop statistics */
 static uint32_t loop_count;
 static uint32_t loop_max_cycles;
 
-/* Переход во встроенный загрузчик (USB DFU) через программный сброс */
+/* Jump to the system bootloader (USB DFU) via a software reset */
 #define DFU_MAGIC     0xDF00B007UL
-#define SYSMEM_BASE   0x1FF09800UL   /* загрузчик STM32H74x/75x, AN2606 */
+#define SYSMEM_BASE   0x1FF09800UL   /* STM32H74x/75x bootloader, AN2606 */
 #if defined(__ARMCC_VERSION)
 #define NOINIT_ATTR   __attribute__((section(".bss.noinit")))
 #else
@@ -150,18 +150,18 @@ static int  report_fault(int ch);
 
 enum { CH_USB = 0, CH_UART = 1, CH_N = 2 };
 
-/* ---------- каналы связи ---------- */
+/* ---------- host links ---------- */
 typedef struct {
   linebuf_t lb;
-  int       busy;          /* ждёт окончания своего задания */
-  uint32_t  discards;      /* строк отброшено из-за ошибок приёма */
-  uint32_t  overflows;     /* строк длиннее буфера */
-  uint32_t  lines;         /* обработано строк */
+  int       busy;          /* waiting for its job to finish */
+  uint32_t  discards;      /* lines dropped because of receive errors */
+  uint32_t  overflows;     /* lines longer than the buffer */
+  uint32_t  lines;         /* lines processed */
 } chan_t;
 
 static chan_t chans[CH_N];
 
-/* ---------- задания измерений ---------- */
+/* ---------- measurement jobs ---------- */
 enum { JOB_NONE = 0, JOB_ADC, JOB_REF, JOB_NTC, JOB_OW, JOB_TEMP, JOB_DHT };
 
 typedef struct {
@@ -169,15 +169,15 @@ typedef struct {
   int            ch;
   int            phase;
   int            idx;
-  uint32_t       t0;        /* мс */
-  uint32_t       t_last;    /* мс */
-  uint32_t       c0;        /* такты DWT */
+  uint32_t       t0;        /* ms */
+  uint32_t       t_last;    /* ms */
+  uint32_t       c0;        /* DWT cycles */
   uint32_t       ticket;
 } job_t;
 
 static job_t job;
-static int   job_req[CH_N];     /* запрошенное каналом задание, ещё не начатое */
-static int   job_rr;            /* очередь каналов по кругу */
+static int   job_req[CH_N];     /* job requested by a link, not started yet */
+static int   job_rr;            /* round-robin over links */
 
 static void job_request(int ch, int kind)
 {
@@ -191,8 +191,8 @@ static void job_done(void)
   job.kind = JOB_NONE;
 }
 
-/* Старые команды измерения: начало — вспышка цикла (80 мс, не чаще раза в 2 с), конец — ничего.
- * Уровнем D2 управляет только led_logic в основном цикле. */
+/* Legacy measurement commands: start = cycle flash (80 ms, at most once per 2 s), end = nothing.
+ * The D2 level is driven only by led_logic in the main loop. */
 static void meas_led(int on)
 {
   if (on) {
@@ -206,10 +206,10 @@ static void print_rom(char *buf, size_t sz, const uint8_t *r)
            r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
 }
 
-/* Ответ ждёт следующего завершённого цикла опроса движка; дольше — ошибка */
+/* The reply waits for the next completed engine cycle; longer is an error */
 #define ENG_WAIT_MS 5000U
 
-/* ADC?: VREFINT и шесть каналов делителей из следующего завершённого цикла опроса */
+/* ADC?: VREFINT and the six divider channels from the next completed scan cycle */
 static void job_adc_step(void)
 {
   int ch = job.ch;
@@ -251,7 +251,7 @@ static void job_adc_step(void)
   job_done();
 }
 
-/* NTC?: температуры T1..T5 и состояние каналов из следующего завершённого цикла */
+/* NTC?: T1..T5 temperatures and channel states from the next completed cycle */
 static void job_ntc_step(void)
 {
   int ch = job.ch;
@@ -276,7 +276,7 @@ static void job_ntc_step(void)
     const eng_result_t *r = eng_result(i);
     const char *name = meas_channels[i].name;
     char tail[96];
-    /* код, СКО результата запуска, СКО средних по периодам, отброшено периодов, выбросов */
+    /* code, per-trigger SD, SD of per-period means, rejected periods, spikes */
     snprintf(tail, sizeof(tail), "code=%.3f sd=%.2f subsd=%.3f rej=%lu spikes=%lu n=%lu",
              r->raw.mean, r->raw.sd, r->sub_sd, (unsigned long)r->sub_rej,
              (unsigned long)r->spikes, (unsigned long)r->raw.n);
@@ -295,7 +295,7 @@ static void job_ntc_step(void)
   job_done();
 }
 
-/* REF?: отношение к VREF+ и отклонение от 0,5 (R6 = R7 = 100 кОм), одно окно 4096 отсчётов */
+/* REF?: ratio to VREF+ and deviation from 0.5 (R6 = R7 = 100 kΩ), one window of 4096 samples */
 static void job_ref_step(void)
 {
   if (job.phase == 0) {
@@ -325,7 +325,7 @@ static void job_ref_step(void)
   job_done();
 }
 
-/* Поиск на всех включённых шинах; таблица опроса DS18B20 обновляется, если цикл не идёт */
+/* Search on all enabled buses; the DS18B20 poll table is updated if no cycle is running */
 static int ow_scan_all(void)
 {
   int n = 0;
@@ -350,11 +350,11 @@ static int ow_scan_all(void)
   return n;
 }
 
-/* OW?: поиск устройств (около 15 мс на устройство, одним шагом) */
+/* OW?: device search (about 15 ms per device, in one step) */
 static void job_ow_step(void)
 {
   if (ds_busy(&ds)) {
-    return;                         /* дождаться конца цикла DS18B20 */
+    return;                         /* wait for the DS18B20 cycle to end */
   }
   ow_scan_all();
   out(job.ch, "OW LINE=%d COUNT=%d\r\n", ow_line_level(0), ow_count);
@@ -371,8 +371,8 @@ static void job_ow_step(void)
   job_done();
 }
 
-/* TEMP?: цикл опроса всех DS18B20 (ds_sched.c: преобразование, 750 мс без ожидания,
- * чтение по одному датчику за шаг), затем вывод */
+/* TEMP?: poll cycle of all DS18B20 (ds_sched.c: conversion, 750 ms non-blocking,
+ * one sensor read per step), then output */
 static void job_temp_step(void)
 {
   int ch = job.ch;
@@ -387,7 +387,7 @@ static void job_temp_step(void)
         return;
       }
       if (ds_busy(&ds)) {
-        job.ticket = ds.seq + 2U;      /* текущий цикл начат раньше запроса */
+        job.ticket = ds.seq + 2U;      /* the current cycle started before the request */
       } else {
         (void)ds_start(&ds, HAL_GetTick());
         job.ticket = ds.seq + 1U;
@@ -418,7 +418,7 @@ static void job_temp_step(void)
   }
 }
 
-/* DHT?: значение из кэша, если оно моложе 2 с; иначе новый опрос (без запрета прерываний) */
+/* DHT?: cached value if younger than 2 s; otherwise a new poll (interrupts stay enabled) */
 static void job_dht_step(void)
 {
   if (job.phase == 0) {
@@ -478,7 +478,7 @@ static void job_poll(void)
   }
 }
 
-/* ---------- приём строк ---------- */
+/* ---------- line reception ---------- */
 static void line_event(int ch, int ev)
 {
   chan_t *c = &chans[ch];
@@ -497,12 +497,12 @@ static void poll_usb_input(void)
 {
   static uint32_t flushes_seen;
   if (cdc_stats()->flushes != flushes_seen) {
-    /* порт закрыт: недособранная строка относится к прошлому сеансу */
+    /* port closed: a half-received line belongs to the previous session */
     flushes_seen = cdc_stats()->flushes;
     linebuf_reset(&chans[CH_USB].lb);
   }
   int c;
-  /* при DTR = 0 вывод всё равно отбрасывается, место в очереди не нужно */
+  /* with DTR = 0 output is dropped anyway, no queue space needed */
   while (!chans[CH_USB].busy && (!cdc_dtr() || cdc_tx_free() >= TX_RESERVE) &&
          (c = cdc_getc()) >= 0) {
     line_event(CH_USB, linebuf_feed(&chans[CH_USB].lb, (uint8_t)c));
@@ -516,7 +516,7 @@ static void poll_uart_input(void)
          (c = uart1_getc(&err)) >= 0) {
     if (err) {
       linebuf_mark_error(&chans[CH_UART].lb);
-      continue;          /* байт с ошибкой в строку не попадает */
+      continue;          /* a byte with an error does not go into the line */
     }
     line_event(CH_UART, linebuf_feed(&chans[CH_UART].lb, (uint8_t)c));
   }
@@ -526,7 +526,7 @@ static void poll_uart_input(void)
 static int hang_pending;
 #endif
 
-/* ---------- окружение SCPI (scpi_dev.c) ---------- */
+/* ---------- SCPI environment (scpi_dev.c) ---------- */
 
 static volatile int reboot_pending;
 
@@ -556,9 +556,9 @@ static void scpi_idn(char *buf, size_t size)
            (unsigned long)uid[2], (unsigned long)uid[1], (unsigned long)uid[0], FW_VERSION_FULL);
 }
 
-/* :DIAG? — источник такта, SYSCLK (МГц), VDDA (В), TMCU (°C), время работы (мс),
- * LOOPMAX (мкс), был ли сбой перед сбросом, причина сброса, JEDEC ID flash (000000 — нет),
- * текущая копия калибровок и её номер (A3, B4; -0 — пусто) */
+/* :DIAG?: clock source, SYSCLK (MHz), VDDA (V), TMCU (°C), uptime (ms),
+ * LOOPMAX (µs), fault before reset, reset cause, flash JEDEC ID (000000 = none),
+ * current calibration copy and its number (A3, B4; -0 = empty) */
 static void scpi_diag(char *buf, size_t size)
 {
   double vdda = NAN;
@@ -595,8 +595,8 @@ static scpi_env_t scpi_env = {
   scpi_led_set, scpi_led_get, scpi_cycle_done,
 };
 
-/* Предупреждение (приоритет 2): пока без регистра STAT:QUES — нет кварца, сбой перед сбросом,
- * VDDA вне 3.0..3.6 В */
+/* Warning (priority 2), no STAT:QUES register yet: no crystal, fault before reset,
+ * VDDA outside 3.0..3.6 V */
 static int led_warning(void)
 {
   if (!hse_ok || fault_last() != NULL) {
@@ -617,7 +617,7 @@ int main(void)
   dfu_check_at_boot();
   reset_cause_capture();
   fault_check_at_boot();
-  /* MemManage, BusFault, UsageFault — отдельными исключениями, а не HardFault */
+  /* MemManage, BusFault, UsageFault as separate exceptions, not HardFault */
   SCB->SHCSR |= SCB_SHCSR_MEMFAULTENA_Msk | SCB_SHCSR_BUSFAULTENA_Msk |
                 SCB_SHCSR_USGFAULTENA_Msk;
   SCB_EnableICache();
@@ -635,7 +635,7 @@ int main(void)
   led_init(&led, HAL_GetTick());
   led.fatal = !adc_ok;
   if (qf_init() != 0U) {
-    scpi_env.cal = &qf_cal_flash;            /* иначе калибровки только в ОЗУ, :CAL:STOR -> -250 */
+    scpi_env.cal = &qf_cal_flash;            /* otherwise calibration lives in RAM only, :CAL:STOR -> -250 */
   }
   scpi_dev_init(&scpi_env);
 
@@ -668,13 +668,13 @@ int main(void)
     uint32_t now = HAL_GetTick();
 
     if (dfu_pending) {
-      /* дать уйти ответу (не дольше 200 мс), затем отключить D+ и сброс в загрузчик */
+      /* let the reply go out (at most 200 ms), then disconnect D+ and reset into the bootloader */
       if (dfu_t0 == 0U) {
         dfu_t0 = now | 1U;
       }
       if ((cdc_tx_idle() && uart1_tx_idle()) || (now - dfu_t0) > 200U) {
         HAL_Delay(50);
-        USBD_Stop(&hUsbDeviceFS);       /* ПК увидит отключение */
+        USBD_Stop(&hUsbDeviceFS);       /* the host sees a disconnect */
         HAL_Delay(200);
         dfu_request = DFU_MAGIC;
         __DSB();
@@ -691,11 +691,11 @@ int main(void)
 
 #ifdef HSL_DEBUG_CMDS
     if (hang_pending && cdc_tx_idle() && uart1_tx_idle()) {
-      for (;;) {}               /* IWDG не обновляется: сброс через ~1 с */
+      for (;;) {}               /* IWDG is not refreshed: reset in ~1 s */
     }
 #endif
 
-    /* Индикация: D2 по приоритетам 7.3, LED_BP дублирует D2; без кварца LED_BP мигает 5 Гц */
+    /* Indication: D2 by priority, LED_BP mirrors D2; without the crystal LED_BP blinks at 5 Hz */
     if ((now - t_warn) >= 200U) {
       t_warn = now;
       led.warning = led_warning();
@@ -704,7 +704,7 @@ int main(void)
     int lv = led_level(&led, now);
     int bp = (!hse_ok && led_mode(&led, now) != LED_MODE_OFF) ? (int)((now / 100U) & 1U) : lv;
     if (led_test_t0 != 0U) {
-      /* LEDTEST MEAS: D2 (PD1) горит led_test_ms; LED_BP (PE3) — обычная индикация */
+      /* LEDTEST MEAS: D2 (PD1) on for led_test_ms; LED_BP (PE3) normal indication */
       if ((uint32_t)(now - led_test_t0) < led_test_ms) {
         lv = 1;
       } else {
@@ -712,7 +712,7 @@ int main(void)
       }
     }
     if (sweep_service(now)) {
-      led_prev = -1;                   /* PD1 ведёт PINSWEEP; после неё D2 перезаписывается */
+      led_prev = -1;                   /* PD1 is driven by PINSWEEP; D2 is rewritten afterwards */
     } else if (lv != led_prev) {
       led_prev = lv;
       led_write_meas(lv);
@@ -748,7 +748,7 @@ static void out(int ch, const char *fmt, ...)
   }
 }
 
-/* PINSWEEP: работа с регистрами выводов из таблицы pinsweep_pins */
+/* PINSWEEP: register access for the pins in pinsweep_pins */
 static GPIO_TypeDef *sweep_port(const pinsweep_pin_t *p)
 {
   return (p->port == 'C') ? GPIOC : GPIOD;
@@ -768,7 +768,7 @@ static void sweep_start(int ch)
 {
   __HAL_RCC_GPIOC_CLK_ENABLE();
   __HAL_RCC_GPIOD_CLK_ENABLE();
-  if (sweep_t0 == 0U) {             /* повторный запуск не затирает сохранённое состояние */
+  if (sweep_t0 == 0U) {             /* a restart does not overwrite the saved state */
     for (unsigned i = 0; i < pinsweep_count && i < 16U; i++) {
       const pinsweep_pin_t *p = &pinsweep_pins[i];
       GPIO_TypeDef *g = sweep_port(p);
@@ -803,7 +803,7 @@ static void sweep_restore(void)
   }
 }
 
-/* Шаг PINSWEEP по времени; 1 — проверка идёт (PD1 занят ею) */
+/* PINSWEEP step by time; 1 = test running (PD1 is in use) */
 static int sweep_service(uint32_t now)
 {
   if (sweep_t0 == 0U) {
@@ -830,7 +830,7 @@ static int sweep_service(uint32_t now)
   return 1;
 }
 
-/* Сведения о сбое перед последним сбросом; 0 — сбоя не было */
+/* Information on the fault before the last reset; 0 = no fault */
 static int report_fault(int ch)
 {
   int any = 0;
@@ -851,7 +851,7 @@ static int report_fault(int ch)
   return any;
 }
 
-/* Целое без знака: только цифры, не больше 9 знаков */
+/* Unsigned integer: digits only, at most 9 characters */
 static int parse_ulong(const char *p, unsigned long *v)
 {
   unsigned long x = 0;
@@ -893,7 +893,7 @@ static void handle_line(char *line, int ch)
   }
   if (scpi_is_scpi(line)) {
     if (ch == CH_UART) {
-      led.uart_active = 1;                     /* управление по USART1 снимает «нет связи» */
+      led.uart_active = 1;                     /* control over USART1 clears "no link" */
     }
     scpi_dev_line(ch, line);
     return;
@@ -909,7 +909,7 @@ static void handle_line(char *line, int ch)
     out(ch, "HighSNR Lab,%s,%08lX%08lX%08lX,%s\r\n", FW_NAME,
         (unsigned long)uid[2], (unsigned long)uid[1], (unsigned long)uid[0], FW_VERSION_FULL);
   } else if (strcmp(line, "INFO?") == 0) {
-    /* Объём flash: 32-битное чтение выровненного слова, младшие 16 бит */
+    /* Flash size: 32-bit read of an aligned word, low 16 bits */
     uint32_t flash_kb = (*(const volatile uint32_t *)FLASHSIZE_BASE) & 0xFFFFU;
     out(ch, "CPUID=0x%08lX DEV=0x%03lX REV=0x%04lX FLASH=%luK\r\n",
         (unsigned long)SCB->CPUID,
@@ -993,7 +993,7 @@ static void handle_line(char *line, int ch)
     out(ch, "RTOP T1=%.1f T2=%.1f T3=%.1f T4=%.1f T5=%.1f REF=%.1f\r\n", eng_rtop(0),
         eng_rtop(1), eng_rtop(2), eng_rtop(3), eng_rtop(4), eng_rtop(5));
   } else if (strncmp(line, "RTOP ", 5) == 0) {
-    /* RTOP <канал> <целое число Ом> */
+    /* RTOP <channel> <integer ohms> */
     double ohm = 0.0;
     unsigned long v;
     int idx = -1;
@@ -1115,8 +1115,8 @@ static void handle_line(char *line, int ch)
         (unsigned long)(PINSWEEP_STEP_MS / 1000U));
     sweep_start(ch);
   } else if (strcmp(line, "CALCORRUPT A") == 0 || strcmp(line, "CALCORRUPT B") == 0) {
-    /* Испытание хранилища: копия портится во flash, текущие калибровки в ОЗУ не меняются;
-     * при следующем запуске загрузится другая копия (или заводские значения) */
+    /* Storage test: the copy is corrupted in flash, the current calibration in RAM is unchanged;
+     * on the next boot the other copy (or factory values) is loaded */
     char c = line[11];
     if (scpi_dev_cal_corrupt(c == 'A' ? 0 : 1) == 0) {
       out(ch, "OK CALCORRUPT %c (seen after reboot)\r\n", c);
@@ -1124,7 +1124,7 @@ static void handle_line(char *line, int ch)
       out(ch, "ERR CALCORRUPT: no flash\r\n");
     }
   } else if (strcmp(line, "GPIO?") == 0) {
-    /* Фактическое состояние выводов индикации: MODER (0 вход, 1 выход, 2 AF, 3 аналог), ODR, IDR */
+    /* Actual state of the indicator pins: MODER (0 input, 1 output, 2 AF, 3 analog), ODR, IDR */
     out(ch, "LED_MEAS=PD%lu; PD1 MODER=%lu ODR=%lu IDR=%lu; PD2 MODER=%lu ODR=%lu IDR=%lu; "
         "PE3 MODER=%lu ODR=%lu IDR=%lu\r\n", (unsigned long)LED_MEAS_PIN_NUM,
         (unsigned long)((GPIOD->MODER >> 2) & 3U), (unsigned long)((GPIOD->ODR >> 1) & 1U),
@@ -1146,7 +1146,7 @@ static void handle_line(char *line, int ch)
   }
 }
 
-/* 1 — кварц запущен, 240 МГц; 0 — работа от HSI 64 МГц */
+/* 1 = crystal running, 240 MHz; 0 = running from HSI 64 MHz */
 static int SystemClock_Config(void)
 {
   RCC_OscInitTypeDef osc = {0};
@@ -1175,8 +1175,8 @@ static int SystemClock_Config(void)
                     RCC_CLOCKTYPE_D3PCLK1 | RCC_CLOCKTYPE_D1PCLK1;
     clk.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
     clk.SYSCLKDivider = RCC_SYSCLK_DIV1;
-    clk.AHBCLKDivider = RCC_HCLK_DIV2;     /* 120 МГц */
-    clk.APB3CLKDivider = RCC_APB3_DIV2;    /* 60 МГц (в пределах VOS2 <= 75 МГц) */
+    clk.AHBCLKDivider = RCC_HCLK_DIV2;     /* 120 MHz */
+    clk.APB3CLKDivider = RCC_APB3_DIV2;    /* 60 MHz (within VOS2 <= 75 MHz) */
     clk.APB1CLKDivider = RCC_APB1_DIV2;
     clk.APB2CLKDivider = RCC_APB2_DIV2;
     clk.APB4CLKDivider = RCC_APB4_DIV2;
@@ -1186,7 +1186,7 @@ static int SystemClock_Config(void)
     }
   }
 
-  /* Запасной вариант: HSI 64 МГц, USB от HSI48 с подстройкой по SOF */
+  /* Fallback: HSI 64 MHz, USB from HSI48 trimmed by SOF */
   osc.OscillatorType = RCC_OSCILLATORTYPE_HSI | RCC_OSCILLATORTYPE_HSI48 |
                        RCC_OSCILLATORTYPE_HSE;
   osc.HSIState = RCC_HSI_DIV1;
@@ -1230,7 +1230,7 @@ static void GPIO_Init(void)
   __HAL_RCC_GPIOD_CLK_ENABLE();
   __HAL_RCC_GPIOE_CLK_ENABLE();
 
-  led_write_bp(0);                    /* погасить до включения выхода */
+  led_write_bp(0);                    /* turn off before enabling the output */
   led_write_meas(0);
 
   g.Mode = GPIO_MODE_OUTPUT_PP;
@@ -1242,7 +1242,7 @@ static void GPIO_Init(void)
   HAL_GPIO_Init(LED_MEAS_PORT, &g);
 }
 
-/* Фатальный сбой: тройная вспышка D2 и LED_BP (приоритет 1) по CYCCNT, пока IWDG не сбросит */
+/* Fatal failure: triple flash of D2 and LED_BP (priority 1) by CYCCNT until IWDG resets */
 void Error_Handler(void)
 {
   __disable_irq();

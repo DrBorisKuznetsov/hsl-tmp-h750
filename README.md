@@ -24,7 +24,7 @@ A small instrument for multi-day logging of air and surface temperature around a
 | `hardware/kicad_rev0.8_H750/` | KiCad schematic and placement map, board revision 0.8 (perfboard, hand-wired), pinout, signal notes |
 | `docs/PROTOCOL.md` | communication protocol |
 
-Most design notes and code comments are in Russian.
+
 
 ## Build and flash
 

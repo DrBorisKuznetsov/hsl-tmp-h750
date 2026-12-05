@@ -1,12 +1,12 @@
-# Текстовые файлы хранятся с LF, на диске — как принято в системе
+# Text files are stored with LF, checked out with the platform's native line endings
 * text=auto
 
-# Скрипты Windows — только CRLF
+# Windows scripts: CRLF only
 *.ps1 text eol=crlf
 *.bat text eol=crlf
 *.cmd text eol=crlf
 
-# KiCad пишет LF на всех системах
+# KiCad writes LF on every platform
 *.kicad_sch text eol=lf
 *.kicad_pcb text eol=lf
 *.kicad_pro text eol=lf
@@ -14,7 +14,7 @@
 *.kicad_mod text eol=lf
 *-lib-table text eol=lf
 
-# Двоичные файлы
+# Binary files
 *.pdf  binary
 *.png  binary
 *.jpg  binary

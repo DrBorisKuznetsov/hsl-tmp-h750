@@ -7,32 +7,32 @@ extern USBD_CDC_ItfTypeDef USBD_Interface_fops_FS;
 
 typedef struct {
   uint32_t rx_bytes;
-  uint32_t rx_ovf;          /* потеряно при приёме (должно оставаться 0) */
-  uint32_t rx_pauses;       /* приём приостанавливался: буфер полон, ПК ждал */
+  uint32_t rx_ovf;          /* lost on reception (should stay 0) */
+  uint32_t rx_pauses;       /* reception paused: buffer full, host waited */
   uint32_t tx_bytes;
-  uint32_t tx_drop;         /* не поместилось в буфер передачи */
-  uint32_t tx_closed_drop;  /* отброшено: порт на ПК закрыт (DTR = 0) */
-  uint32_t opens, closes;   /* фронты DTR */
-  uint32_t flushes;         /* очистки буферов при закрытии порта */
+  uint32_t tx_drop;         /* did not fit into the transmit buffer */
+  uint32_t tx_closed_drop;  /* dropped: host port closed (DTR = 0) */
+  uint32_t opens, closes;   /* DTR edges */
+  uint32_t flushes;         /* buffer clears on port close */
 } cdc_stats_t;
 
-/* Принятый байт или -1, если буфер пуст */
+/* Received byte, or -1 if the buffer is empty */
 int cdc_getc(void);
 
-/* Поставить в очередь передачи, не ожидая; возвращает число принятых байт.
- * При DTR = 0 или без конфигурации USB данные отбрасываются (возвращает 0). */
+/* Queue for transmission without waiting; returns the number of bytes accepted.
+ * With DTR = 0 or no USB configuration the data is dropped (returns 0). */
 uint32_t cdc_write(const uint8_t *buf, uint32_t len);
 
-/* Вызывать из основного цикла: отправка очереди, возобновление приёма, очистка */
+/* Call from the main loop: sends the queue, resumes reception, clears buffers */
 void cdc_poll(void);
 
-/* Свободное место в очереди передачи, байт */
+/* Free space in the transmit queue, bytes */
 uint32_t cdc_tx_free(void);
 
-/* 1 — очередь передачи пуста и конечная точка свободна */
+/* 1 = transmit queue empty and the endpoint is free */
 int cdc_tx_idle(void);
 
-/* 1 — терминал на стороне ПК открыт (DTR = 1) */
+/* 1 = host terminal is open (DTR = 1) */
 uint8_t cdc_dtr(void);
 
 const volatile cdc_stats_t *cdc_stats(void);

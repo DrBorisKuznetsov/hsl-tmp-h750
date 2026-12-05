@@ -1,5 +1,5 @@
-# Модульные тесты на ПК: чистый код прошивки без HAL.
-# Сборка из каталога firmware_h750:
+# Host unit tests: pure firmware code without HAL.
+# Build from the firmware_h750 directory:
 #   cmake --preset host
 #   cmake --build --preset host
 #   ctest --preset host

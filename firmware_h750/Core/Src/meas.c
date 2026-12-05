@@ -1,22 +1,22 @@
 /*
- * Измерение каналов делителей встроенным АЦП (ADC1) и опорного напряжения VREFINT (ADC3).
+ * Measurement of the divider channels with the internal ADC (ADC1) and of VREFINT (ADC3).
  *
- * Каналы по ред. 0.6–0.8: T1 PA0 INP16, T2 PA1 INP17, T3 PA2 INP14, T4 PA3 INP15,
- * T5 PA4 INP18, REF PA5 INP19. Делители питаются от VREF_A = VREF+ модуля (через R9
- * связан с VDDA), поэтому код АЦП / 65536 = отношение напряжения узла к VREF+.
+ * Channels for rev 0.6–0.8: T1 PA0 INP16, T2 PA1 INP17, T3 PA2 INP14, T4 PA3 INP15,
+ * T5 PA4 INP18, REF PA5 INP19. The dividers are fed from VREF_A = module VREF+ (tied to VDDA
+ * through R9), so ADC code / 65536 = ratio of the node voltage to VREF+.
  *
- * ADC1 (каналы делителей): 16 бит, запуск от TIM6, DMA, время выборки и передискретизацию
- * задаёт adc_engine.c. ADC3 (VREFINT, датчик температуры кристалла): программный запуск,
- * выборка 810,5 такта (101 мкс при 8 МГц; по техническому описанию нужно не меньше
- * 4,3 мкс для VREFINT и 9 мкс для датчика температуры).
- * Калибровка смещения и линейности (ADC_CALIB_OFFSET_LINEARITY, однофазный вход) при запуске;
- * повторная — adc_engine.c между циклами опроса.
- * Тактирование АЦП: ядро per_ck = HSI 64 МГц, предделитель 4 (16 МГц), на ред. V внутри
- * АЦП ещё деление на 2: fADC = 8 МГц; BOOST выставляет HAL по частоте (01: до 12,5 МГц).
+ * ADC1 (divider channels): 16 bit, triggered by TIM6, DMA; sampling time and oversampling
+ * are set by adc_engine.c. ADC3 (VREFINT, die temperature sensor): software trigger,
+ * sampling 810.5 cycles (101 µs at 8 MHz; the datasheet requires at least
+ * 4.3 µs for VREFINT and 9 µs for the temperature sensor).
+ * Offset and linearity calibration (ADC_CALIB_OFFSET_LINEARITY, single-ended input) at start;
+ * repeated by adc_engine.c between scan cycles.
+ * ADC clock: kernel per_ck = HSI 64 MHz, prescaler 4 (16 MHz), rev V divides by 2 more
+ * inside the ADC: fADC = 8 MHz; HAL sets BOOST from the frequency (01: up to 12.5 MHz).
  *
- * Заводские константы (системная память, 16 бит при VREF+ = 3,3 В, stm32h7xx_ll_adc.h):
- * VREFINT_CAL 0x1FF1E860; TS_CAL1 0x1FF1E820 (30 °C); TS_CAL2 0x1FF1E840 (110 °C на ред. Y,
- * 130 °C на ред. V — по REV_ID из DBGMCU->IDCODE, как TEMPSENSOR_CAL2_TEMP в LL).
+ * Factory constants (system memory, 16 bit at VREF+ = 3.3 V, stm32h7xx_ll_adc.h):
+ * VREFINT_CAL 0x1FF1E860; TS_CAL1 0x1FF1E820 (30 °C); TS_CAL2 0x1FF1E840 (110 °C on rev Y,
+ * 130 °C on rev V, chosen by REV_ID from DBGMCU->IDCODE, like TEMPSENSOR_CAL2_TEMP in LL).
  */
 #include "main.h"
 #include "meas.h"
@@ -51,8 +51,8 @@ void HAL_ADC_MspInit(ADC_HandleTypeDef *hadc)
   }
 }
 
-/* timer_dma: 1 — запуск от TIM6 TRGO, данные через DMA (кольцевые запросы) — ADC1 для
- * измерительного движка; 0 — программный запуск и опрос — ADC3 (VREFINT) */
+/* timer_dma: 1 = TIM6 TRGO trigger, data via DMA (circular requests): ADC1 for the
+ * measurement engine; 0 = software trigger and polling: ADC3 (VREFINT) */
 static int adc_init_one(ADC_HandleTypeDef *h, ADC_TypeDef *inst, int timer_dma)
 {
   h->Instance = inst;
@@ -95,8 +95,8 @@ int meas_init(void)
   if (!adc_init_one(&hadc3, ADC3, 0)) {
     return 0;
   }
-  /* Внутренние каналы ADC3 включаются только при выключенном АЦП (так делает и HAL):
-   * VREFINT и датчик температуры — сразу оба, затем время установления датчика */
+  /* ADC3 internal channels are enabled only with the ADC disabled (HAL does the same):
+   * VREFINT and the temperature sensor together, then the sensor settling time */
   LL_ADC_SetCommonPathInternalCh(ADC3_COMMON,
                                  LL_ADC_PATH_INTERNAL_VREFINT | LL_ADC_PATH_INTERNAL_TEMPSENSOR);
   HAL_Delay(1);
@@ -156,10 +156,10 @@ uint32_t meas_adc_presc(void)
 uint32_t meas_adc_hz(void)
 {
   uint32_t f = meas_adc_kernel_hz() / meas_adc_presc();
-  return (HAL_GetREVID() > REV_ID_Y) ? f / 2U : f;   /* ред. V: внутреннее деление на 2 */
+  return (HAL_GetREVID() > REV_ID_Y) ? f / 2U : f;   /* rev V: internal divide by 2 */
 }
 
-/* ADC3: настройка канала и отбрасывание первых отсчётов после переключения */
+/* ADC3: channel setup and discarding the first samples after a switch */
 static int sample_setup(ADC_HandleTypeDef *h, uint32_t channel)
 {
   if (!channel_config(h, channel)) {
@@ -239,7 +239,7 @@ double meas_vdda_from(const meas_result_t *r)
 
 static uint16_t sysmem16(uint32_t addr)
 {
-  /* Выровненное 32-битное чтение области системных констант STM32H7 */
+  /* Aligned 32-bit read of the STM32H7 system constants area */
   return (uint16_t)((*(const volatile uint32_t *)addr) & 0xFFFFU);
 }
 
@@ -271,6 +271,6 @@ double meas_mcu_temp_from(const meas_result_t *ts, double vdda)
 
 uint16_t meas_vrefint_cal(void)
 {
-  /* Выровненное 32-битное чтение области системных констант STM32H7 */
+  /* Aligned 32-bit read of the STM32H7 system constants area */
   return (uint16_t)((*(const volatile uint32_t *)VREFINT_CAL_ADDR) & 0xFFFFU);
 }

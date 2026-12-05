@@ -1,14 +1,14 @@
 /*
- * Модульные тесты разбора SCPI (scpi.c): таблица случаев «строка -> ответ, ошибки, выполненные
- * команды» плюс отдельные проверки очереди ошибок, *CLS, переполнения ответа и распознавания
- * SCPI среди старых команд.
+ * Unit tests of the SCPI parser (scpi.c): a table of cases "line -> reply, errors, executed
+ * commands" plus separate checks of the error queue, *CLS, reply overflow and recognition
+ * of SCPI among legacy commands.
  */
 #include <stdio.h>
 #include <string.h>
 #include "minitest.h"
 #include "scpi.h"
 
-/* ---------- имитация прибора ---------- */
+/* ---------- instrument stub ---------- */
 
 static const char *const names[SCPI_CMD_COUNT] = {
   [SCPI_CMD_IDN] = "IDN", [SCPI_CMD_RST] = "RST", [SCPI_CMD_CLS] = "CLS",
@@ -113,7 +113,7 @@ static int fake_exec(void *user, const scpi_cmd_t *c, scpi_out_t *out)
       f->tim = c->p[0].num;
       return 0;
     case SCPI_CMD_TRIG_TIM_Q:  scpi_printf(out, "%g", f->tim); return 0;
-    case SCPI_CMD_CAL_DEF:     return 301;              /* приборная ошибка: проверка передачи */
+    case SCPI_CMD_CAL_DEF:     return 301;              /* instrument error: checks propagation */
     default:
       if (c->query) {
         scpi_printf(out, "%s", e);
@@ -122,20 +122,20 @@ static int fake_exec(void *user, const scpi_cmd_t *c, scpi_out_t *out)
   }
 }
 
-/* ---------- таблица случаев ---------- */
+/* ---------- case table ---------- */
 
 typedef struct {
   const char *in;
   const char *resp;
-  const char *errs;   /* коды через «,», по порядку очереди */
-  const char *log;    /* выполненные команды через «;» */
+  const char *errs;   /* codes separated by ",", in queue order */
+  const char *log;    /* executed commands separated by ";" */
 } case_t;
 
 #define IDN "HSL,TMP-H750,0,0.9"
 #define ERR0 "0,\"No error\""
 
 static const case_t cases[] = {
-  /* общие команды */
+  /* common commands */
   { "*IDN?",                   IDN, "", "IDN" },
   { "*idn?",                   IDN, "", "IDN" },
   { "*Idn?",                   IDN, "", "IDN" },
@@ -149,7 +149,7 @@ static const case_t cases[] = {
   { "*RST 1",                  "", "-108", "" },
   { "",                        "", "", "" },
   { "   ",                     "", "", "" },
-  /* заголовки: короткая и полная форма, регистр */
+  /* headers: short and long form, case */
   { ":SENS:NPLC 5",            "", "", "NPLC 5" },
   { ":SENSE:NPLC 5",           "", "", "NPLC 5" },
   { ":sense:nplc 5",           "", "", "NPLC 5" },
@@ -164,7 +164,7 @@ static const case_t cases[] = {
   { ":SENS",                   "", "-113", "" },
   { ":SENS?",                  "", "-113", "" },
   { ":A:B:C:D:E:F:G",          "", "-113", "" },
-  /* недопустимые символы и пустые узлы */
+  /* invalid characters and empty nodes */
   { ":SENS!:NPLC 5",           "", "-102", "" },
   { ":SENS:NP?LC 5",           "", "-102", "" },
   { ":SENS::NPLC 5",           "", "-102", "" },
@@ -172,7 +172,7 @@ static const case_t cases[] = {
   { "::SENS:NPLC 5",           "", "-102", "" },
   { ":SENS:*NPLC 5",           "", "-102", "" },
   { ":SENS:NPLC?? ",           "", "-102", "" },
-  /* числа */
+  /* numbers */
   { ":SENS:NPLC 10",           "", "", "NPLC 10" },
   { ":SENS:NPLC 1e1",          "", "", "NPLC 10" },
   { ":SENS:NPLC 1.0E+1",       "", "", "NPLC 10" },
@@ -195,7 +195,7 @@ static const case_t cases[] = {
   { ":TRIG:TIM 2.5",           "", "", "TIM 2.5" },
   { ":TRIGGER:TIMER 0",        "", "-222", "TIM 0" },
   { ":TRIG:TIM?",              "1", "", "TIM?" },
-  /* перечисления */
+  /* enumerations */
   { ":SENS:LINE 50",           "", "", "LINE e0" },
   { ":SENS:LINE 60",           "", "", "LINE e1" },
   { ":SENS:LINE 55",           "", "-224", "" },
@@ -207,7 +207,7 @@ static const case_t cases[] = {
   { ":SYST:LED BLINK",         "", "-224", "" },
   { ":SYST:LED",               "", "-109", "" },
   { ":SYST:LED?",              "AUTO", "", "LED?" },
-  /* логические */
+  /* booleans */
   { ":INIT:CONT ON",           "", "", "CONT 1" },
   { ":INIT:CONT off",          "", "", "CONT 0" },
   { ":INIT:CONT 1",            "", "", "CONT 1" },
@@ -226,7 +226,7 @@ static const case_t cases[] = {
   { ":syst:err:coun?",         "0", "", "" },
   { ":SYST:ERR",               "", "-113", "" },
   { ":SYST:ERR?;ERR?",         ERR0 ";" ERR0, "", "" },
-  /* списки каналов */
+  /* channel lists */
   { ":MEAS? (@101)",           "MEAS? @101", "", "MEAS? @101" },
   { ":MEAS? (@101:103)",       "MEAS? @101,102,103", "", "MEAS? @101,102,103" },
   { ":MEAS? (@101,201,301)",   "MEAS? @101,201,301", "", "MEAS? @101,201,301" },
@@ -284,7 +284,7 @@ static const case_t cases[] = {
   { ":SENS:OWIR:MAP 1",        "", "-109", "" },
   { ":SENS:OWIR:MAP?",         "OWMAP?", "", "OWMAP?" },
   { ":SENS:OWIR:MAP? 3",       "OWMAP? 3", "", "OWMAP? 3" },
-  /* калибровка */
+  /* calibration */
   { ":CAL:RTOP 10000",         "", "", "RTOP 10000" },
   { ":CAL:RTOP 10000,(@101)",  "", "", "RTOP 10000 @101" },
   { ":CAL:RTOP 10000,(@109)",  "", "-222", "" },
@@ -306,7 +306,7 @@ static const case_t cases[] = {
   { ":CALIBRATION:STORE",      "", "", "STOR" },
   { ":CAL:STOR 1",             "", "-108", "" },
   { ":CAL:DEF",                "", "301", "DEF" },
-  /* диагностика и система */
+  /* diagnostics and system */
   { ":DIAG?",                  "DIAG?", "", "DIAG?" },
   { ":DIAGNOSTIC:REF?",        "REF?", "", "REF?" },
   { ":DIAG:REF? 10",           "REF? 10", "", "REF? 10" },
@@ -315,7 +315,7 @@ static const case_t cases[] = {
   { ":SYST:DFU",               "", "", "DFU" },
   { ":SYST:REB",               "", "", "REB" },
   { ":SYSTEM:REBOOT",          "", "", "REB" },
-  /* составные сообщения и относительный путь */
+  /* compound messages and relative path */
   { ":SENS:NPLC 3;:SENS:NPLC?",   "3", "", "NPLC 3;NPLC?" },
   { ":SENS:NPLC 3;NPLC?",         "3", "", "NPLC 3;NPLC?" },
   { ":SENS:NPLC 3;LINE 60;LINE?", "60", "", "NPLC 3;LINE e1;LINE?" },
@@ -401,7 +401,7 @@ static void run_cases(void)
   }
 }
 
-/* ---------- отдельные проверки ---------- */
+/* ---------- separate checks ---------- */
 
 static scpi_t g_s;
 static fake_t g_f;
@@ -607,13 +607,13 @@ MT_TEST(deferred_query)
   g_f.defer_meas = 1;
   MT_ASSERT_EQ_INT(2, scpi_input(&g_s, ":SENS:NPLC 2;:MEAS?;*IDN?", g_resp, sizeof(g_resp)));
   MT_ASSERT(strcmp(g_resp, "") == 0);
-  MT_ASSERT(strcmp(g_f.log, "NPLC 2;MEAS?") == 0);     /* после отложенного — не выполняется */
+  MT_ASSERT(strcmp(g_f.log, "NPLC 2;MEAS?") == 0);     /* not executed after the deferred query */
   MT_ASSERT_EQ_INT(0, scpi_error_count(&g_s));
 
   setup();
   g_f.defer_meas = 1;
   MT_ASSERT_EQ_INT(0, scpi_input(&g_s, ":MEAS? (@107)", g_resp, sizeof(g_resp)));
-  MT_ASSERT_EQ_INT(SCPI_E_RANGE, scpi_pop_error(&g_s));   /* ошибка разбора — до отложения */
+  MT_ASSERT_EQ_INT(SCPI_E_RANGE, scpi_pop_error(&g_s));   /* parse error comes before deferral */
 }
 
 MT_TEST(table_ids_unique_and_complete)

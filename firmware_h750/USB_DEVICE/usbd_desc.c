@@ -1,8 +1,8 @@
 /*
- * Дескрипторы USB: виртуальный COM-порт (класс CDC ACM).
- * VID/PID — стандартная пара ST для Virtual COM Port (0483:5740).
- * Windows 10/11 подключает встроенный драйвер usbser.sys по классу CDC,
- * ставить драйвер ST VCP не нужно.
+ * USB descriptors: virtual COM port (CDC ACM class).
+ * VID/PID: the standard ST pair for Virtual COM Port (0483:5740).
+ * Windows 10/11 binds the built-in usbser.sys driver by the CDC class,
+ * no ST VCP driver is needed.
  */
 #include "usbd_core.h"
 #include "usbd_desc.h"
@@ -69,7 +69,7 @@ static void int_to_unicode(uint32_t value, uint8_t *pbuf, uint8_t len)
   }
 }
 
-/* Серийный номер строится из 96-битного UID кристалла */
+/* Serial number is built from the 96-bit chip UID */
 static void get_serial(void)
 {
   uint32_t s0 = *(uint32_t *)(UID_ADDR + 0U);

@@ -1,8 +1,8 @@
 /*
- * Перехват HardFault/MemManage/BusFault/UsageFault.
- * Регистры причины и адрес команды сохраняются в ОЗУ без обнуления (.noinit),
- * затем выполняется программный сброс. После перезапуска сведения выводятся
- * в строке запуска USART1 и по команде FAULT?.
+ * HardFault/MemManage/BusFault/UsageFault capture.
+ * Cause registers and the instruction address are saved in non-cleared RAM (.noinit),
+ * then a software reset follows. After restart the information is printed
+ * in the USART1 startup line and by the FAULT? command.
  */
 #include "main.h"
 #include "fault.h"
@@ -33,7 +33,7 @@ const fault_record_t *fault_last(void)
   return last_fault_valid ? &last_fault : NULL;
 }
 
-/* Вызывается из обработчика ниже; sp — указатель на сохранённый контекст */
+/* Called from the handler below; sp points to the stacked context */
 __attribute__((used)) void fault_handler_c(uint32_t *sp, uint32_t exc)
 {
   fault_rec.exc   = exc;
@@ -48,7 +48,7 @@ __attribute__((used)) void fault_handler_c(uint32_t *sp, uint32_t exc)
   NVIC_SystemReset();
 }
 
-/* Общий вход: выбрать MSP или PSP, номер исключения из IPSR */
+/* Common entry: choose MSP or PSP, exception number from IPSR */
 __attribute__((naked, used)) void fault_entry(void)
 {
   __asm volatile(

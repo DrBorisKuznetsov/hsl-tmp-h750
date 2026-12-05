@@ -1,14 +1,14 @@
 /*
- * Интерфейс приложения к классу CDC.
+ * Application interface to the CDC class.
  *
- * Приём: пакеты складываются в кольцевой буфер. Следующий пакет разрешается (ReceivePacket)
- * только когда в буфере есть место на целый пакет; иначе ПК получает NAK и ждёт, данные
- * не теряются. Приём возобновляет cdc_poll() из основного цикла.
+ * Reception: packets go into a ring buffer. The next packet is enabled (ReceivePacket)
+ * only when the buffer has room for a whole packet; otherwise the host gets NAK and waits, no data
+ * is lost. Reception is resumed by cdc_poll() from the main loop.
  *
- * Передача: cdc_write() только кладёт данные в буфер передачи и ничего не ждёт; отправку
- * частями до 62 байт (короче пакета, без ZLP) ведёт cdc_poll(). Пока терминал на ПК
- * закрыт (DTR = 0, запрос SET_CONTROL_LINE_STATE), вывод не накапливается: новые данные
- * отбрасываются, а при закрытии порта очищаются буфер передачи и непрочитанный приём.
+ * Transmission: cdc_write() only puts data into the transmit buffer and never waits; sending
+ * in chunks of up to 62 bytes (shorter than a packet, no ZLP) is done by cdc_poll(). While the host
+ * terminal is closed (DTR = 0, SET_CONTROL_LINE_STATE request), output does not accumulate: new data
+ * is dropped, and when the port closes the transmit buffer and unread input are cleared.
  */
 #include "usbd_cdc_if.h"
 #include "main.h"
@@ -16,9 +16,9 @@
 
 extern USBD_HandleTypeDef hUsbDeviceFS;
 
-#define RX_RING_SIZE  1024U   /* степень двойки */
+#define RX_RING_SIZE  1024U   /* power of two */
 #define TX_RING_SIZE  4096U
-#define CDC_CHUNK     62U     /* короче пакета 64 байта: без ZLP */
+#define CDC_CHUNK     62U     /* shorter than the 64-byte packet: no ZLP */
 
 static uint8_t rx_pkt[CDC_DATA_FS_OUT_PACKET_SIZE];
 static uint8_t tx_pkt[CDC_DATA_FS_IN_PACKET_SIZE];
@@ -28,8 +28,8 @@ static uint8_t   tx_storage[TX_RING_SIZE];
 static ringbuf_t rx_rb, tx_rb;
 
 static volatile uint8_t dtr;
-static volatile uint8_t rx_paused;      /* приём остановлен: нет места на пакет */
-static volatile uint8_t flush_req;      /* порт закрыт: очистить буферы в cdc_poll */
+static volatile uint8_t rx_paused;      /* reception stopped: no room for a packet */
+static volatile uint8_t flush_req;      /* port closed: clear buffers in cdc_poll */
 static volatile cdc_stats_t st;
 
 static USBD_CDC_LineCodingTypeDef line_coding = { 115200, 0x00, 0x00, 0x08 };
@@ -95,7 +95,7 @@ static int8_t CDC_Control_FS(uint8_t cmd, uint8_t *pbuf, uint16_t length)
       break;
 
     case CDC_SET_CONTROL_LINE_STATE: {
-      /* wValue запроса: бит 0 — DTR. Класс передаёт сам запрос в pbuf. */
+      /* request wValue: bit 0 = DTR. The class passes the request itself in pbuf. */
       USBD_SetupReqTypedef *req = (USBD_SetupReqTypedef *)pbuf;
       uint8_t new_dtr = (uint8_t)(req->wValue & 0x0001U);
       if (new_dtr && !dtr) {
@@ -119,7 +119,7 @@ static int8_t CDC_Receive_FS(uint8_t *pbuf, uint32_t *Len)
   uint32_t n = rb_write(&rx_rb, pbuf, *Len);
   st.rx_bytes += n;
   if (n < *Len) {
-    st.rx_ovf += *Len - n;    /* не должно случаться: пакет разрешается только при наличии места */
+    st.rx_ovf += *Len - n;    /* should never happen: a packet is enabled only when there is room */
   }
   if (rb_free(&rx_rb) >= CDC_DATA_FS_OUT_PACKET_SIZE) {
     USBD_CDC_SetRxBuffer(&hUsbDeviceFS, rx_pkt);

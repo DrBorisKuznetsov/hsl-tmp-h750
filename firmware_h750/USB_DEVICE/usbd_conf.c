@@ -1,8 +1,8 @@
 /*
- * Низкий уровень USB Device для STM32H750 (USB OTG FS, встроенный PHY).
- * Настройки выводов, тактирования и FIFO — по примеру WeAct
+ * USB Device low level for STM32H750 (USB OTG FS, internal PHY).
+ * Pin, clock and FIFO setup follow the WeAct example
  * MiniSTM32H7xx SDK/HAL/STM32H750/04-SD_Test (CubeMX).
- * Отличия: DMA выключен (у OTG FS его нет), счётчики событий usb_diag.
+ * Differences: DMA off (OTG FS has none), usb_diag event counters.
  */
 #include "usbd_conf.h"
 #include "usbd_core.h"
@@ -27,7 +27,7 @@ void HAL_PCD_MspInit(PCD_HandleTypeDef *hpcd)
   GPIO_InitTypeDef g = {0};
 
   if (hpcd->Instance == USB_OTG_FS) {
-    /* 48 МГц от PLL1Q (25 МГц / 5 * 96 / 10); без кварца — HSI48 с CRS */
+    /* 48 MHz from PLL1Q (25 MHz / 5 * 96 / 10); without the crystal, HSI48 with CRS */
     __HAL_RCC_USB_CONFIG(usb_clock_from_hsi48 ? RCC_USBCLKSOURCE_HSI48
                                               : RCC_USBCLKSOURCE_PLL);
     HAL_PWREx_EnableUSBVoltageDetector();
@@ -56,7 +56,7 @@ void HAL_PCD_MspDeInit(PCD_HandleTypeDef *hpcd)
   }
 }
 
-/* ---- колбэки PCD -> USBD ---- */
+/* ---- PCD -> USBD callbacks ---- */
 void HAL_PCD_SetupStageCallback(PCD_HandleTypeDef *hpcd)
 {
   usb_diag.setup_count++;
@@ -120,18 +120,18 @@ USBD_StatusTypeDef USBD_LL_Init(USBD_HandleTypeDef *pdev)
   hpcd_USB_OTG_FS.Init.low_power_enable = DISABLE;
   hpcd_USB_OTG_FS.Init.lpm_enable = DISABLE;
   hpcd_USB_OTG_FS.Init.battery_charging_enable = DISABLE;
-  hpcd_USB_OTG_FS.Init.vbus_sensing_enable = DISABLE;  /* PA9 занят USART1 TX */
+  hpcd_USB_OTG_FS.Init.vbus_sensing_enable = DISABLE;  /* PA9 is used by USART1 TX */
   hpcd_USB_OTG_FS.Init.use_dedicated_ep1 = DISABLE;
   if (HAL_PCD_Init(&hpcd_USB_OTG_FS) != HAL_OK) {
     Error_Handler();
   }
 
-  /* FIFO в 32-битных словах. Сумма 0x110 = 272 слова (1088 байт) —
-     с запасом укладывается и в минимальные 1,25 КБ FIFO-памяти OTG FS. */
-  HAL_PCDEx_SetRxFiFo(&hpcd_USB_OTG_FS, 0x80);     /* приём, все OUT */
+  /* FIFO sizes in 32-bit words. Total 0x110 = 272 words (1088 bytes),
+     well within the minimal 1.25 KB FIFO memory of OTG FS. */
+  HAL_PCDEx_SetRxFiFo(&hpcd_USB_OTG_FS, 0x80);     /* receive, all OUT */
   HAL_PCDEx_SetTxFiFo(&hpcd_USB_OTG_FS, 0, 0x40);  /* EP0 IN */
-  HAL_PCDEx_SetTxFiFo(&hpcd_USB_OTG_FS, 1, 0x40);  /* CDC данные, EP 0x81 */
-  HAL_PCDEx_SetTxFiFo(&hpcd_USB_OTG_FS, 2, 0x10);  /* CDC управление, EP 0x82 */
+  HAL_PCDEx_SetTxFiFo(&hpcd_USB_OTG_FS, 1, 0x40);  /* CDC data, EP 0x81 */
+  HAL_PCDEx_SetTxFiFo(&hpcd_USB_OTG_FS, 2, 0x10);  /* CDC control, EP 0x82 */
   return USBD_OK;
 }
 

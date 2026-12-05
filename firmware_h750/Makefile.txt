@@ -1,7 +1,7 @@
-# HSL-TMP H750 — прошивка проверки портов (WeAct MiniSTM32H7xx, STM32H750VBT6)
-# Запасной путь; основная сборка — CMake (см. README).
-# Сборка: make            (нужен arm-none-eabi-gcc в PATH)
-# Результат: build/hsl_tmp_h750.elf, .hex, .bin
+# HSL-TMP H750 firmware (WeAct MiniSTM32H7xx, STM32H750VBT6)
+# Fallback build; the main build is CMake (see README).
+# Build: make            (arm-none-eabi-gcc must be in PATH)
+# Output: build/hsl_tmp_h750.elf, .hex, .bin
 
 TARGET   = hsl_tmp_h750
 BUILD    = build

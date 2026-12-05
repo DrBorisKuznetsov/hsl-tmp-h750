@@ -1,8 +1,8 @@
 /*
- * Драйвер датчика влажности и температуры DHT22 (AM2302) на PD5 (см. dht22.h).
- * Линия данных подтянута к +5V (R25 = 4,7 кОм), вывод PD5 (FT_h, 5 В-толерантный)
- * используется строго в режиме open-drain (GPIO_MODE_OUTPUT_OD); входной тракт вывода
- * работает и в режиме выхода, поэтому EXTI5 (порт D) видит спады, формируемые датчиком.
+ * DHT22 (AM2302) humidity and temperature sensor driver on PD5 (see dht22.h).
+ * The data line is pulled up to +5V (R25 = 4.7 kΩ), pin PD5 (FT_h, 5 V tolerant)
+ * is used strictly in open-drain mode (GPIO_MODE_OUTPUT_OD); the pin input path
+ * works in output mode too, so EXTI5 (port D) sees the falling edges driven by the sensor.
  */
 #include "main.h"
 #include "dht22.h"
@@ -18,9 +18,9 @@ static volatile int      nfalls;
 
 enum { S_IDLE = 0, S_START, S_CAPTURE };
 static int      state;
-static uint32_t c_start;              /* такты DWT начала старт-импульса */
-static uint32_t t_release;            /* мс отпускания линии */
-static uint32_t t_last_start;         /* мс последнего старт-импульса */
+static uint32_t c_start;              /* DWT cycles at the start pulse */
+static uint32_t t_release;            /* ms when the line was released */
+static uint32_t t_last_start;         /* ms of the last start pulse */
 static int      ever_started;
 static uint32_t req_seq, done_seq;
 static dht22_reading_t last = { .status = DHT_ERR_NONE };
@@ -68,7 +68,7 @@ void dht22_init(void)
   g.Speed = GPIO_SPEED_FREQ_MEDIUM;
   HAL_GPIO_Init(DHT_PORT, &g);
 
-  /* EXTI5 <- PD5, спад; маска снимается только на время приёма кадра */
+  /* EXTI5 <- PD5, falling edge; unmasked only while a frame is received */
   SYSCFG->EXTICR[1] = (SYSCFG->EXTICR[1] & ~SYSCFG_EXTICR2_EXTI5) |
                       (3UL << SYSCFG_EXTICR2_EXTI5_Pos);
   EXTI->RTSR1 &= ~EXTI_RTSR1_TR5;
@@ -141,7 +141,7 @@ void dht22_poll(void)
         finish(DHT_ERR_LINE_LOW, NULL);
         return;
       }
-      dht_low();                     /* старт-импульс >= 1 мс */
+      dht_low();                     /* start pulse >= 1 ms */
       c_start = DWT->CYCCNT;
       state = S_START;
       return;
@@ -153,7 +153,7 @@ void dht22_poll(void)
       nfalls = 0;
       EXTI_D1->PR1 = EXTI_PR1_PR5;
       EXTI_D1->IMR1 |= EXTI_IMR1_IM5;
-      dht_high();                    /* отпустить линию: дальше ведёт датчик */
+      dht_high();                    /* release the line: the sensor drives it from here */
       t_release = now;
       state = S_CAPTURE;
       return;

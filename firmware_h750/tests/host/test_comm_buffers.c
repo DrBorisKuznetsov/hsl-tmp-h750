@@ -1,5 +1,5 @@
 /*
- * Модульные тесты кольцевого буфера (ringbuf.c) и сборки строк (linebuf.c).
+ * Unit tests of the ring buffer (ringbuf.c) and line assembly (linebuf.c).
  */
 #include <string.h>
 #include "minitest.h"
@@ -106,13 +106,13 @@ MT_TEST(lb_terminators)
   linebuf_t lb;
   int ev = LB_NONE;
   linebuf_reset(&lb);
-  MT_ASSERT_EQ_INT(1, feed_str(&lb, "PING\r\n", &ev));     /* CRLF — одна строка */
+  MT_ASSERT_EQ_INT(1, feed_str(&lb, "PING\r\n", &ev));     /* CRLF is one line */
   MT_ASSERT(strcmp(lb.line, "PING") == 0);
   MT_ASSERT_EQ_INT(1, feed_str(&lb, "A\n", &ev));
   MT_ASSERT(strcmp(lb.line, "A") == 0);
   MT_ASSERT_EQ_INT(1, feed_str(&lb, "B\r", &ev));
   MT_ASSERT(strcmp(lb.line, "B") == 0);
-  MT_ASSERT_EQ_INT(0, feed_str(&lb, "\r\n\n\r", &ev));     /* пустые строки — без событий */
+  MT_ASSERT_EQ_INT(0, feed_str(&lb, "\r\n\n\r", &ev));     /* empty lines give no events */
   MT_ASSERT_EQ_INT(2, feed_str(&lb, "X\r\nY\r\n", &ev));
   MT_ASSERT(strcmp(lb.line, "Y") == 0);
 }
@@ -132,7 +132,7 @@ MT_TEST(lb_127_fits_128_overflows)
   MT_ASSERT_EQ_INT(0, feed_str(&lb, s, &ev));
   MT_ASSERT_EQ_INT(LB_OVERFLOW, ev);
 
-  /* после переполнения следующая строка разбирается нормально */
+  /* after an overflow the next line is parsed normally */
   MT_ASSERT_EQ_INT(1, feed_str(&lb, "PING\n", &ev));
   MT_ASSERT(strcmp(lb.line, "PING") == 0);
 }

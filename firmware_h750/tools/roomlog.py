@@ -1,17 +1,17 @@
-"""Многосуточный сбор данных по помещению с HSL-TMP H750 (нужен pyserial).
+"""Multi-day room data logging with the HSL-TMP H750 (needs pyserial).
 
-Каждые --interval с (по умолчанию 10): :MEAS? по всем каналам (101..106 NTC и REF, 201 DS18B20,
-301/302 DHT22 T/RH), :FETC:STAT?, :FETC:RAW? (коды АЦП), INFO? (TMCU, время работы, причина
-сброса). Строка CSV в файл суток <dir>/roomlog_YYYY-MM-DD.csv (по местному времени), события —
-в <dir>/roomlog_events.log: открытие/потеря порта, перезагрузка прибора (UPTIME уменьшился),
-ошибки обмена, :SYST:ERR? не пустой.
+Every --interval s (default 10): :MEAS? on all channels (101..106 NTC and REF, 201 DS18B20,
+301/302 DHT22 T/RH), :FETC:STAT?, :FETC:RAW? (ADC codes), INFO? (TMCU, uptime, reset
+cause). A CSV row goes to the daily file <dir>/roomlog_YYYY-MM-DD.csv (local time), events
+to <dir>/roomlog_events.log: port open/loss, instrument restart (UPTIME decreased),
+exchange errors, non-empty :SYST:ERR?.
 
-Порт ищется по USB 0483:5740 (или --port); при потере — повтор каждые 5 с без ограничения.
-Работает до остановки (SIGTERM/Ctrl+C) или --hours. Запуск как служба systemd --user —
+The port is found by USB 0483:5740 (or --port); on loss it retries every 5 s indefinitely.
+Runs until stopped (SIGTERM/Ctrl+C) or for --hours. To run as a systemd --user service see
 tools/roomlog.service.
 
 python tools/roomlog.py --dir ~/roomlog
-python tools/roomlog.py --dir /tmp/rl --interval 2 --hours 0.01      # короткая проверка
+python tools/roomlog.py --dir /tmp/rl --interval 2 --hours 0.01      # quick check
 """
 import argparse
 import math
@@ -28,7 +28,7 @@ VID_PID = (0x0483, 0x5740)
 CHANNELS = ["101", "102", "103", "104", "105", "106", "201", "301", "302"]
 NAMES = ["T1", "T2", "T3", "T4", "T5", "REF_q", "DS1", "DHT_T", "DHT_RH"]
 SCAN = "(@" + ",".join(CHANNELS) + ")"
-NAN_MARK = 9.0e37               # SCPI 9.91E+37 — нет значения
+NAN_MARK = 9.0e37               # SCPI 9.91E+37 = no value
 
 HEADER = (["utc", "local", "unix"] + NAMES + ["raw_" + n for n in NAMES[:6]]
           + ["stat_" + n for n in NAMES] + ["tmcu", "uptime_s", "reset", "fw"])
@@ -70,7 +70,7 @@ class Logger:
         self.ev.write(line + "\n")
         print(line, flush=True)
 
-    # ---------- порт ----------
+    # ---------- port ----------
     def open(self):
         name = self.a.port or find_port()
         if not name:
@@ -95,7 +95,7 @@ class Logger:
             self.port = None
 
     def query(self, cmd, total_s=10.0, quiet_s=0.3):
-        """Строки ответа; исключение — потеря порта."""
+        """Reply lines; raises on port loss."""
         self.port.reset_input_buffer()
         self.port.write((cmd + "\r\n").encode())
         buf = b""
@@ -109,7 +109,7 @@ class Logger:
                 break
         return [l.strip() for l in buf.decode(errors="replace").splitlines() if l.strip()]
 
-    # ---------- файл суток ----------
+    # ---------- daily file ----------
     def csv_for(self, now):
         day = now.strftime("%Y-%m-%d")
         if day != self.day:
@@ -123,7 +123,7 @@ class Logger:
             self.day = day
         return self.csv
 
-    # ---------- один отсчёт ----------
+    # ---------- one sample ----------
     def sample(self):
         vals = self.query(":MEAS? " + SCAN, total_s=15.0)
         if not vals:
@@ -203,7 +203,7 @@ def main():
     ap.add_argument("--dir", default="~/roomlog")
     ap.add_argument("--port", default=None)
     ap.add_argument("--interval", type=float, default=10.0)
-    ap.add_argument("--hours", type=float, default=0.0, help="0 — до остановки")
+    ap.add_argument("--hours", type=float, default=0.0, help="0 = until stopped")
     try:
         Logger(ap.parse_args()).run()
     except KeyboardInterrupt:

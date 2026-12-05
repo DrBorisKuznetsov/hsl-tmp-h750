@@ -1,5 +1,5 @@
 /*
- * Выполнение команд SCPI (см. scpi_dev.h, scpi.h).
+ * SCPI command execution (see scpi_dev.h, scpi.h).
  */
 #include "scpi_dev.h"
 #include <math.h>
@@ -41,12 +41,12 @@ static uint16_t scan_mask;
 static int      cont;
 static double   trig_s;
 static uint32_t trig_last;
-static int      flash_pending;  /* ждать цикла после :INIT/CONT для вспышки D2 */
+static int      flash_pending;  /* wait for a cycle after :INIT/CONT to flash D2 */
 static uint32_t flash_seq;
 static uint8_t  ow_map[8][8];
-static uint8_t  ow_mapped;      /* маска каналов 201..208 с привязкой */
+static uint8_t  ow_mapped;      /* mask of mapped channels 201..208 */
 
-/* ---------- каналы ---------- */
+/* ---------- channels ---------- */
 
 static int ch_index(int c)
 {
@@ -77,7 +77,7 @@ static const ds_sensor_t *ds_for(int c)
     }
     return NULL;
   }
-  /* без привязки: по порядку поиска, только если ни один канал не привязан к этому датчику */
+  /* unmapped: in search order, only if no channel is mapped to this sensor */
   int j = 0;
   for (int i = 0; i < env->ds->count; i++) {
     int taken = 0;
@@ -103,7 +103,7 @@ static int in_scan(int c)
   return i >= 0 && (scan_mask & (1U << i));
 }
 
-/* Основная величина канала; NAN — нет данных */
+/* Main value of a channel; NAN = no data */
 static double ch_value(int c)
 {
   if (!in_scan(c)) {
@@ -176,7 +176,7 @@ static const char *value_fmt(int c)
   return "%.4f";
 }
 
-/* Список из параметра или текущий скан */
+/* List from the parameter or the current scan */
 static int get_list(const scpi_cmd_t *c, int pi, uint16_t *list)
 {
   if (c->np > pi && c->p[pi].type == 'L') {
@@ -192,7 +192,7 @@ static int get_list(const scpi_cmd_t *c, int pi, uint16_t *list)
   return n;
 }
 
-/* Только NTC/REF (101..106); def_ref — включать ли 106 в список по умолчанию */
+/* NTC/REF only (101..106); def_ref = include 106 in the default list */
 static int get_analog_list(const scpi_cmd_t *c, int pi, uint16_t *list, int def_ref)
 {
   if (c->np > pi && c->p[pi].type == 'L') {
@@ -226,7 +226,7 @@ static void rom_hex(scpi_out_t *o, const uint8_t *r)
   }
 }
 
-/* ---------- опрос цифровых датчиков ---------- */
+/* ---------- digital sensor polling ---------- */
 
 static void ds_kick(void)
 {
@@ -238,7 +238,7 @@ static void ds_kick(void)
 static void trigger_once(void)
 {
   flash_pending = 1;
-  flash_seq = eng_seq() + 2U;                    /* цикл, начатый после запуска */
+  flash_seq = eng_seq() + 2U;                    /* a cycle started after the trigger */
   ds_kick();
   if (in_scan(301) || in_scan(302)) {
     (void)dht22_request();
@@ -271,7 +271,7 @@ static void cal_factory(void)
   (void)eng_set_adc_qr(SM_ADC_QR_DEFAULT);
 }
 
-/* ---------- хранилище калибровок (этап 5) ---------- */
+/* ---------- calibration storage (stage 5) ---------- */
 
 static cal_state_t cal_st = { -1, 0, { 0, 0 }, 0 };
 static int         cal_boot = -1;
@@ -294,7 +294,7 @@ static void cal_collect(cal_data_t *d)
   d->adc_corr = (uint8_t)eng_corr();
 }
 
-/* Значения вне пределов движка пропускаются: остаются заводские */
+/* Values outside the engine limits are skipped: factory values remain */
 static void cal_apply(const cal_data_t *d)
 {
   for (int i = 0; i < 6; i++) {
@@ -317,7 +317,7 @@ static int cal_store_now(void)
 {
   static cal_data_t d;
   if (cont) {
-    return SCPI_E_EXECUTION;                 /* спецификация: не во время INIT:CONT ON */
+    return SCPI_E_EXECUTION;                 /* not allowed while INIT:CONT ON */
   }
   if (env->cal == NULL) {
     return SCPI_E_MASS_STORAGE;
@@ -330,12 +330,12 @@ static int cal_default_now(void)
 {
   cal_factory();
   if (env->cal == NULL || cal_st.slot < 0) {
-    return 0;                                /* верных копий нет: стирать нечего */
+    return 0;                                /* no valid copies: nothing to erase */
   }
   return cal_erase_all(env->cal, &cal_st) == CAL_OK ? 0 : SCPI_E_MASS_STORAGE;
 }
 
-/* ---------- выполнение ---------- */
+/* ---------- execution ---------- */
 
 static int exec(void *user, const scpi_cmd_t *c, scpi_out_t *o)
 {
@@ -376,7 +376,7 @@ static int exec(void *user, const scpi_cmd_t *c, scpi_out_t *o)
     case SCPI_CMD_FETC_Q:
       n = get_list(c, 0, list);
       if (eng_seq() == 0U) {
-        return SCPI_E_QUERY_INTR;            /* ещё не было ни одного цикла */
+        return SCPI_E_QUERY_INTR;            /* no cycle has completed yet */
       }
       fetch_values(o, list, n);
       return 0;
@@ -458,7 +458,7 @@ static int exec(void *user, const scpi_cmd_t *c, scpi_out_t *o)
     case SCPI_CMD_SENS_CORR_Q:
       scpi_printf(o, "%d", eng_corr());
       return 0;
-    case SCPI_CMD_CAL_ADC_CS:                  /* пФ */
+    case SCPI_CMD_CAL_ADC_CS:                  /* pF */
       return eng_set_adc_cs(c->p[0].num * 1e-12) ? 0 : SCPI_E_RANGE;
     case SCPI_CMD_CAL_ADC_CS_Q:
       scpi_printf(o, "%.3f", eng_adc_cs() * 1e12);
@@ -470,7 +470,7 @@ static int exec(void *user, const scpi_cmd_t *c, scpi_out_t *o)
       return 0;
 
     case SCPI_CMD_OWIR_SCAN:
-      if (env->ds && ds_busy(env->ds)) return SCPI_E_EXECUTION;   /* идёт цикл DS18B20 */
+      if (env->ds && ds_busy(env->ds)) return SCPI_E_EXECUTION;   /* a DS18B20 cycle is running */
       (void)env->ow_scan();
       return 0;
     case SCPI_CMD_OWIR_LIST_Q:
@@ -489,7 +489,7 @@ static int exec(void *user, const scpi_cmd_t *c, scpi_out_t *o)
         memset(ow_map[k], 0, 8);
       } else {
         if (sm_crc8_maxim(c->p[1].rom, 7) != c->p[1].rom[7]) return SCPI_E_ILLEGAL_VALUE;
-        for (int m = 0; m < 8; m++) {       /* один ROM — один канал */
+        for (int m = 0; m < 8; m++) {       /* one ROM, one channel */
           if (m != k && (ow_mapped & (1U << m)) && memcmp(ow_map[m], c->p[1].rom, 8) == 0) {
             return SCPI_E_SETTINGS;
           }
@@ -581,7 +581,7 @@ static int exec(void *user, const scpi_cmd_t *c, scpi_out_t *o)
   }
 }
 
-/* ---------- интерфейс ---------- */
+/* ---------- interface ---------- */
 
 void scpi_dev_init(const scpi_env_t *e)
 {
@@ -656,7 +656,7 @@ void scpi_dev_line(int ch, const char *line)
 
 static int pend_ready(pending_t *p, uint32_t now)
 {
-  int ready = (eng_seq() - p->seq0) >= 2U;       /* цикл, начатый после запроса */
+  int ready = (eng_seq() - p->seq0) >= 2U;       /* a cycle started after the request */
   if (p->need_ds) {
     ds_sched_t *d = env->ds;
     if (p->ds_phase == 0) {

@@ -1,14 +1,14 @@
-# HSL-TMP — прошивка для WeAct MiniSTM32H7xx (STM32H750VBT6)
+# HSL-TMP firmware for WeAct MiniSTM32H7xx (STM32H750VBT6)
 #
-# Сборка из каталога firmware_h750:
-#   cmake --preset debug     (или release)
+# Build from the firmware_h750 directory:
+#   cmake --preset debug     (or release)
 #   cmake --build --preset debug
-# Результат: build/<preset>/hsl_tmp_h750.elf, .hex, .bin, .map
+# Output: build/<preset>/hsl_tmp_h750.elf, .hex, .bin, .map
 
 cmake_minimum_required(VERSION 3.22)
 
-# Модульные тесты на ПК (пресет host, MSVC): отдельный проект без компилятора ARM
-option(HSL_HOST_TESTS "Собрать модульные тесты для ПК вместо прошивки" OFF)
+# Host unit tests (preset host, MSVC): a separate project without the ARM compiler
+option(HSL_HOST_TESTS "Build host unit tests instead of the firmware" OFF)
 if(HSL_HOST_TESTS)
   project(hsl_tmp_host_tests LANGUAGES C)
   enable_testing()
@@ -26,7 +26,7 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# --- Источники -------------------------------------------------------------
+# --- Sources ---------------------------------------------------------------
 
 set(HAL ${CMAKE_CURRENT_SOURCE_DIR}/Drivers/STM32H7xx_HAL_Driver/Src)
 set(USB ${CMAKE_CURRENT_SOURCE_DIR}/Middlewares/ST/STM32_USB_Device_Library)
@@ -82,9 +82,9 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 )
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE USE_HAL_DRIVER STM32H750xx
-  $<$<CONFIG:Debug>:HSL_DEBUG_CMDS>)   # отладочные команды (DBG:HANG) — только в debug
+  $<$<CONFIG:Debug>:HSL_DEBUG_CMDS>)   # debug-only commands (DBG:HANG)
 
-# --- Версия сборки из git (для *IDN? и отчётов; пока только как макрос) ------
+# --- Build version from git (for *IDN? and reports) ------------------------
 
 find_package(Git QUIET)
 set(FW_GIT "nogit")
@@ -101,7 +101,7 @@ endif()
 target_compile_definitions(${PROJECT_NAME} PRIVATE FW_GIT="${FW_GIT}")
 message(STATUS "HSL-TMP: git ${FW_GIT}")
 
-# --- Параметры компилятора и компоновщика ---------------------------------
+# --- Compiler and linker options --------------------------------------------
 
 set(MCU_FLAGS -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard)
 
@@ -127,10 +127,10 @@ target_link_options(${PROJECT_NAME} PRIVATE
 target_link_libraries(${PROJECT_NAME} PRIVATE m)
 set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS ${LDSCRIPT})
 
-# Наш код (Core/, USB_DEVICE/) — с -Wextra; HAL и библиотека USB ST — только -Wall
+# Our code (Core/, USB_DEVICE/) builds with -Wextra; ST HAL and USB library with -Wall only
 set_source_files_properties(${APP_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wextra")
 
-# --- HEX, BIN и размер ------------------------------------------------------
+# --- HEX, BIN and size ------------------------------------------------------
 
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
   COMMAND ${CMAKE_OBJCOPY} -O ihex   $<TARGET_FILE:${PROJECT_NAME}> ${PROJECT_NAME}.hex

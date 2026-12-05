@@ -1,5 +1,5 @@
 /*
- * Сборка командной строки (см. linebuf.h).
+ * Command line assembly (see linebuf.h).
  */
 #include "linebuf.h"
 
@@ -28,8 +28,8 @@ int linebuf_feed(linebuf_t *lb, uint8_t c)
       lb->line[lb->len] = '\0';
       ev = LB_LINE;
     }
-    /* Новая строка начинается с нуля; готовая строка остаётся в lb->line,
-     * пока не придёт следующий значимый байт */
+    /* A new line starts from zero; a completed line stays in lb->line
+     * until the next significant byte arrives */
     lb->overflow = 0U;
     lb->error = 0U;
     lb->len = 0U;

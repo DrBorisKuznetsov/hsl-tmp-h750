@@ -1,13 +1,13 @@
 /*
- * Разбор команд SCPI (см. scpi.h).
+ * SCPI command parser (see scpi.h).
  *
- * Спецификация параметров в таблице — элементы через пробел:
- *   N — число; I — целое; B — ON|OFF|1|0; L — список каналов (@...); R — ROM (16 hex) или NONE;
- *   E(A|B|C) — перечисление; суффикс «?» — необязательный параметр (только в конце).
+ * Parameter spec in the table, elements separated by spaces:
+ *   N number; I integer; B ON|OFF|1|0; L channel list (@...); R ROM (16 hex) or NONE;
+ *   E(A|B|C) enumeration; suffix "?" = optional parameter (only at the end).
  *
- * Ошибки разбора (заголовок, параметры: -1xx, а также -221/-222/-224 в параметрах) прерывают
- * остаток строки; ошибка выполнения (код, возвращённый exec) — нет, следующие команды
- * выполняются. Больше SCPI_MAX_CMDS команд в строке — -100, не выполняется ничего.
+ * Parse errors (header, parameters: -1xx, and -221/-222/-224 in parameters) abort
+ * the rest of the line; an execution error (code returned by exec) does not, the following commands
+ * run. More than SCPI_MAX_CMDS commands in a line: -100, nothing is executed.
  */
 #include "scpi.h"
 #include <ctype.h>
@@ -64,7 +64,7 @@ const scpi_entry_t scpi_table[] = {
   { NULL, 0, NULL },
 };
 
-/* ---------- ответ ---------- */
+/* ---------- reply ---------- */
 
 void scpi_printf(scpi_out_t *o, const char *fmt, ...)
 {
@@ -84,7 +84,7 @@ void scpi_printf(scpi_out_t *o, const char *fmt, ...)
   o->len += (size_t)n;
 }
 
-/* ---------- очередь ошибок ---------- */
+/* ---------- error queue ---------- */
 
 void scpi_push_error(scpi_t *s, int code)
 {
@@ -156,9 +156,9 @@ int scpi_channel_valid(int ch)
   return (ch >= 101 && ch <= 106) || (ch >= 201 && ch <= 208) || ch == 301 || ch == 302;
 }
 
-/* ---------- заголовки ---------- */
+/* ---------- headers ---------- */
 
-/* Мнемоника узла образца: короткая форма — прописные буквы и цифры, полная — всё */
+/* Pattern node mnemonic: short form = capital letters and digits, long form = everything */
 static int node_match(const char *pat, size_t plen, const char *tok, size_t tlen)
 {
   size_t slen = 0;
@@ -184,7 +184,7 @@ typedef struct {
 
 #define MAX_NODES 6
 
-/* Разбор образца ":A:B[:C]" в узлы; 0 — ошибка */
+/* Split the pattern ":A:B[:C]" into nodes; 0 = error */
 static int pattern_nodes(const char *p, size_t plen, node_t *n, int *count)
 {
   int k = 0;
@@ -238,7 +238,7 @@ static int match_nodes(const node_t *n, int nn, const tok_t *t, int nt)
   return n[0].opt && match_nodes(n + 1, nn - 1, t, nt);
 }
 
-/* Поиск команды: tokens — узлы заголовка, query — был «?» */
+/* Command lookup: tokens = header nodes, query = there was a "?" */
 static const scpi_entry_t *find_entry(const tok_t *t, int nt, int query)
 {
   for (const scpi_entry_t *e = scpi_table; e->pattern; e++) {
@@ -276,7 +276,7 @@ static const scpi_entry_t *find_common(const char *h, size_t len)
   return NULL;
 }
 
-/* ---------- параметры ---------- */
+/* ---------- parameters ---------- */
 
 static void trim(const char **s, size_t *len)
 {
@@ -322,7 +322,7 @@ static int parse_number(const char *s, size_t len, double *v)
   return end == buf + len;
 }
 
-/* Список каналов «(@101:106,201)»: SCPI_E_* */
+/* Channel list "(@101:106,201)": SCPI_E_* */
 static int parse_list(const char *s, size_t len, scpi_param_t *p)
 {
   p->nch = 0;
@@ -372,7 +372,7 @@ static int parse_list(const char *s, size_t len, scpi_param_t *p)
     for (long c = a; c <= b; c++) {
       if (!scpi_channel_valid((int)c)) {
         if (c > 100 && c < 400 && b - a > 0 && c != a && c != b) {
-          continue;                 /* диапазон 101:208 — только существующие каналы */
+          continue;                 /* range 101:208: existing channels only */
         }
         return SCPI_E_RANGE;
       }
@@ -381,7 +381,7 @@ static int parse_list(const char *s, size_t len, scpi_param_t *p)
       }
       for (int k = 0; k < p->nch; k++) {
         if (p->ch[k] == c) {
-          return SCPI_E_SETTINGS;   /* повтор канала */
+          return SCPI_E_SETTINGS;   /* repeated channel */
         }
       }
       p->ch[p->nch++] = (uint16_t)c;
@@ -398,7 +398,7 @@ static int hexval(char c)
   return -1;
 }
 
-/* Один параметр по элементу спецификации */
+/* One parameter per spec element */
 static int parse_param(const char *spec, size_t slen, const char *s, size_t len, scpi_param_t *p)
 {
   memset(p, 0, sizeof(*p));
@@ -481,8 +481,8 @@ static int parse_param(const char *spec, size_t slen, const char *s, size_t len,
   }
 }
 
-/* Разбить s на части по sep вне скобок; пустая часть допускается. Возвращает число частей,
- * -1 — частей больше max. */
+/* Split s into parts by sep outside parentheses; empty parts are allowed. Returns the number of parts,
+ * -1 if there are more than max. */
 static int split_top(const char *s, size_t len, char sep, tok_t *parts, int max)
 {
   int n = 0, depth = 0;
@@ -506,7 +506,7 @@ static int split_top(const char *s, size_t len, char sep, tok_t *parts, int max)
 
 static int parse_params(const scpi_entry_t *e, const char *s, size_t len, scpi_cmd_t *c)
 {
-  /* элементы спецификации */
+  /* spec elements */
   tok_t sp[SCPI_MAX_PARAMS];
   int nsp = 0;
   const char *q = e->params;
@@ -558,7 +558,7 @@ static int parse_params(const scpi_entry_t *e, const char *s, size_t len, scpi_c
   return SCPI_E_NONE;
 }
 
-/* ---------- выполнение ---------- */
+/* ---------- execution ---------- */
 
 static int run_internal(scpi_t *s, const scpi_cmd_t *c, scpi_out_t *o)
 {
@@ -581,8 +581,8 @@ static int run_internal(scpi_t *s, const scpi_cmd_t *c, scpi_out_t *o)
 
 int scpi_is_scpi(const char *line)
 {
-  /* Корневые узлы таблицы; старые команды (SENSDIAG?, ADCDIAG?, NPLC 5 ...) сюда не попадают:
-   * первый узел должен быть короткой или полной формой корня целиком. */
+  /* Root nodes of the table; legacy commands (SENSDIAG?, ADCDIAG?, NPLC 5 ...) do not match:
+   * the first node must be the full short or long form of a root. */
   static const char *const roots[] = { "MEASure", "FETCh", "INITiate", "TRIGger", "ROUTe",
                                        "SENSe", "CALibration", "DIAGnostic", "SYSTem" };
   while (*line == ' ' || *line == '\t') {
@@ -630,7 +630,7 @@ int scpi_input(scpi_t *s, const char *line, char *resp, size_t resp_size)
   }
 
   int deferred = 0;
-  char path[LINE_MAX_LEN];     /* текущий путь для относительных заголовков */
+  char path[LINE_MAX_LEN];     /* current path for relative headers */
   size_t path_len = 0;
 
   for (int k = 0; k < ncmd; k++) {
@@ -648,7 +648,7 @@ int scpi_input(scpi_t *s, const char *line, char *resp, size_t resp_size)
     const char *h = cs;
     const char *ps = cs + hl;
     size_t pl = cl - hl;
-    /* допустимые символы заголовка */
+    /* allowed header characters */
     int bad = 0;
     for (size_t i = 0; i < hl; i++) {
       char c = h[i];
@@ -674,7 +674,7 @@ int scpi_input(scpi_t *s, const char *line, char *resp, size_t resp_size)
     if (h[0] == '*') {
       e = find_common(h, hl);
     } else {
-      /* абсолютный или относительный путь */
+      /* absolute or relative path */
       if (h[0] == ':') {
         memcpy(full, h + 1, hl - 1);
         fl = hl - 1;
@@ -700,7 +700,7 @@ int scpi_input(scpi_t *s, const char *line, char *resp, size_t resp_size)
       }
       e = find_entry(t, nt, query);
       if (e) {
-        /* путь — все узлы, кроме последнего */
+        /* the path is all nodes except the last */
         size_t last = (size_t)(t[nt - 1].s - full);
         path_len = last;
         memcpy(path, full, path_len);
@@ -733,7 +733,7 @@ int scpi_input(scpi_t *s, const char *line, char *resp, size_t resp_size)
       break;
     }
     if (out.len == mark && mark != before) {
-      out.len = before;           /* запрос ничего не вывел — убрать «;» */
+      out.len = before;           /* the query printed nothing: remove ";" */
       resp[out.len] = '\0';
     }
     if (out.overflow) {

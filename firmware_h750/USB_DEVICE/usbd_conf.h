@@ -7,13 +7,13 @@
 #include "stm32h7xx.h"
 #include "stm32h7xx_hal.h"
 
-#define USBD_MAX_NUM_INTERFACES        2U   /* CDC: управление + данные */
+#define USBD_MAX_NUM_INTERFACES        2U   /* CDC: control + data */
 #define USBD_MAX_NUM_CONFIGURATION     1U
 #define USBD_MAX_STR_DESC_SIZ          512U
 #define USBD_DEBUG_LEVEL               0U
 #define USBD_LPM_ENABLED               0U
-#define USBD_SELF_POWERED              0U   /* питание от шины USB */
-#define USBD_MAX_POWER                 0x32U /* 100 мА, единицы по 2 мА */
+#define USBD_SELF_POWERED              0U   /* bus-powered */
+#define USBD_MAX_POWER                 0x32U /* 100 mA, in 2 mA units */
 #define USBD_CLASS_USER_STRING_DESC    0U
 #define USBD_CLASS_BOS_ENABLED         0U
 
@@ -32,7 +32,7 @@
 void *USBD_static_malloc(uint32_t size);
 void USBD_static_free(void *p);
 
-/* Счётчики событий USB: читаются командой USB? через USART1 и по SWD */
+/* USB event counters: read by the USB? command over USART1 and over SWD */
 typedef struct {
   uint32_t reset_count;
   uint32_t setup_count;
@@ -44,7 +44,7 @@ typedef struct {
 
 extern volatile usb_diag_t usb_diag;
 
-/* 1 — USB тактируется от HSI48 (кварц не запустился), см. main.c */
+/* 1 = USB clocked from HSI48 (crystal did not start), see main.c */
 extern int usb_clock_from_hsi48;
 
 #endif /* USBD_CONF_H */

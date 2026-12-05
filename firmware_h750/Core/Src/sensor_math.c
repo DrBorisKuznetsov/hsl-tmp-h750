@@ -1,6 +1,6 @@
 /*
- * Чистые вычисления для драйверов датчиков и АЦП (см. sensor_math.h).
- * Формулы перенесены из ow.c, dht22.c, meas.c и main.c прошивки 0.5 без изменений.
+ * Pure computations for the sensor and ADC drivers (see sensor_math.h).
+ * Formulas moved unchanged from ow.c, dht22.c, meas.c and main.c of firmware 0.5.
  */
 #include "sensor_math.h"
 #include <math.h>
@@ -48,11 +48,11 @@ double sm_ds18b20_temp(int16_t raw, uint8_t family, uint8_t config, uint8_t *res
   uint8_t bits;
   double t;
   if (family == 0x10U) {
-    /* DS18S20: шаг 0,5 °C (9 бит) */
+    /* DS18S20: 0.5 °C step (9 bits) */
     bits = 9U;
     t = (double)raw / 2.0;
   } else {
-    /* DS18B20 (0x28), DS1822 (0x22): 9..12 бит, шаг 0,0625 °C */
+    /* DS18B20 (0x28), DS1822 (0x22): 9..12 bits, 0.0625 °C step */
     bits = (uint8_t)(9U + ((config >> 5) & 3U));
     t = (double)raw / 16.0;
   }
@@ -296,7 +296,7 @@ int sm_ds18b20_check(const uint8_t sp[9], uint8_t family, int16_t *raw, double *
     return SM_DS_CRC;
   }
   int16_t r = (int16_t)((uint16_t)sp[0] | ((uint16_t)sp[1] << 8));
-  /* 85,0 °C: 0x0550 (DS18B20, 1/16 °C) или 0x00AA (DS18S20, 1/2 °C) */
+  /* 85.0 °C: 0x0550 (DS18B20, 1/16 °C) or 0x00AA (DS18S20, 1/2 °C) */
   if ((family == 0x10U && r == 0x00AA) || (family != 0x10U && r == 0x0550)) {
     return SM_DS_POR;
   }
@@ -330,7 +330,7 @@ int sm_dht22_from_falls(const uint32_t *t, int n, uint32_t ticks_per_us, uint8_t
   if (n > SM_DHT_FALLS || ticks_per_us == 0U) {
     return SM_DHT_FRAME;
   }
-  /* отклик: 80 + 80 мкс (допуск 120..220) */
+  /* response: 80 + 80 µs (tolerance 120..220) */
   uint32_t resp = (uint32_t)(t[1] - t[0]) / ticks_per_us;
   if (resp < 120U || resp > 220U) {
     return SM_DHT_FRAME;

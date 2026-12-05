@@ -1,9 +1,9 @@
-"""Этап 1 (0.7): неблокирующий основной цикл, надёжная связь, сторожевой таймер.
+"""Stage 1 (0.7): non-blocking main loop, reliable link, watchdog.
 
-USB CDC проверяется всегда. Тесты USART1 отложены владельцем (адаптер на J8 не подключён):
-они пропускаются, пока не задан --uart.
-IWDG проверяется, если заданы --debug-hex и --release-hex (запись отладочной сборки,
-DBG:HANG, затем возврат рабочей сборки); run_gate.ps1 передаёт оба.
+USB CDC is always tested. USART1 tests are deferred (no adapter on J8):
+they are skipped until --uart is given.
+IWDG is tested if --debug-hex and --release-hex are given (flash the debug build,
+DBG:HANG, then restore the release build); run_gate.ps1 passes both.
 """
 import re
 import subprocess
@@ -44,18 +44,18 @@ def test_info_has_reset_and_loop_fields(dev):
 
 
 def test_silence_on_open(dev):
-    """Открытие порта: прибор молчит, пока не придёт команда; потока REF тоже нет."""
+    """Port open: the instrument stays silent until a command arrives; no REF stream either."""
     dev.close()
     with serial.Serial(dev.name, 115200, timeout=0.1) as p:
         time.sleep(3.0)
         got = p.read(4096)
-        assert got == b"", f"вывод без запроса при открытии: {got[:200]!r}"
+        assert got == b"", f"unsolicited output on open: {got[:200]!r}"
         p.write(b"PING\r\n")
         time.sleep(0.5)
         assert p.read(4096) == b"PONG\r\n"
         time.sleep(2.5)
         got = p.read(4096)
-        assert got == b"", f"вывод без запроса после команды: {got[:200]!r}"
+        assert got == b"", f"unsolicited output after a command: {got[:200]!r}"
     dev.open()
 
 
@@ -69,7 +69,7 @@ def test_long_line_128(dev):
 
 
 def test_dtr_low_drops_output(dev):
-    """DTR = 0 (порт на ПК «закрыт»): ответы не копятся и не приходят потом."""
+    """DTR = 0 (host port "closed"): replies do not accumulate and do not arrive later."""
     before, _ = comm(dev)
     dev.port.dtr = False
     time.sleep(0.2)
@@ -79,13 +79,13 @@ def test_dtr_low_drops_output(dev):
     assert dev.port.read(4096) == b""
     dev.port.dtr = True
     time.sleep(0.2)
-    assert dev.query("PING") == ["PONG"], "после DTR = 1 первым должен прийти ответ на новую команду"
+    assert dev.query("PING") == ["PONG"], "after DTR = 1 the first thing to arrive must be the reply to a new command"
     after, _ = comm(dev)
     assert int(after["CLOSED_DROP"]) > int(before["CLOSED_DROP"])
 
 
 def test_pipelined_burst_in_order(dev):
-    """300 команд одним блоком (больше буфера приёма 1 КБ): все ответы, по порядку."""
+    """300 commands in one block (more than the 1 KB receive buffer): all replies, in order."""
     cmds = []
     for i in range(300):
         if i == 100:
@@ -100,39 +100,39 @@ def test_pipelined_burst_in_order(dev):
     expected_kinds = []
     for c in cmds:
         expected_kinds.append({"PING": "PONG", "*IDN?": "HighSNR Lab,", "TEMP?": "DS", "DHT?": "DHT22 "}[c])
-    assert len(lines) == len(cmds), f"ответов {len(lines)} из {len(cmds)}"
+    assert len(lines) == len(cmds), f"{len(lines)} replies of {len(cmds)}"
     for i, (line, kind) in enumerate(zip(lines, expected_kinds)):
-        assert line.startswith(kind), f"#{i}: {line!r}, ожидалось {kind!r}"
+        assert line.startswith(kind), f"#{i}: {line!r}, expected {kind!r}"
     usb, _ = comm(dev)
     assert int(usb["OVF"]) == 0 and int(usb["DROP"]) == 0, usb
 
 
 def test_main_loop_not_blocked_by_measurements(dev, record_property):
-    """Длинные измерения идут шагами: самый долгий проход основного цикла короче 25 мс."""
-    dev.query("INFO?")                       # сброс LOOPMAX
+    """Long measurements run in steps: the longest main loop pass is shorter than 25 ms."""
+    dev.query("INFO?")                       # reset LOOPMAX
     for cmd in ("ADC?", "REF?", "OW?", "TEMP?", "DHT?"):
         assert dev.query(cmd, total_s=6.0), cmd
     kv = info_kv(dev)
     loopmax = int(kv["LOOPMAX"].rstrip("us"))
     record_property("loopmax_us_during_measurements", loopmax)
-    assert loopmax < 25000, f"LOOPMAX={loopmax} мкс"
+    assert loopmax < 25000, f"LOOPMAX={loopmax} us"
 
 
 def _reopen_cycles(dev, cycles, gap_s):
     loops_prev = int(info_kv(dev)["LOOPS"])
     for i in range(cycles):
-        # Длинный ответ, а порт закрывается сразу: хвост не должен прийти после открытия
+        # Long reply while the port closes at once: the tail must not arrive after reopening
         dev.port.write(b"ADC?\r\n")
         time.sleep(0.05)
         dev.close()
         time.sleep(gap_s)
         dev.port = serial.Serial(dev.name, dev.baud, timeout=0.05, write_timeout=2)
         time.sleep(0.3)
-        assert dev.port.read(4096) == b"", f"цикл {i}: вывод без запроса после открытия"
+        assert dev.port.read(4096) == b"", f"cycle {i}: unsolicited output after open"
         lines = dev.query("PING", total_s=3.0)
-        assert lines == ["PONG"], f"цикл {i}: {lines}"
+        assert lines == ["PONG"], f"cycle {i}: {lines}"
         loops = int(info_kv(dev)["LOOPS"])
-        assert loops > loops_prev, f"цикл {i}: основной цикл стоит"
+        assert loops > loops_prev, f"cycle {i}: main loop stalled"
         loops_prev = loops
 
 
@@ -171,7 +171,7 @@ def test_iwdg_reset_on_hang(dev, request, record_property):
     dbg = request.config.getoption("--debug-hex")
     rel = request.config.getoption("--release-hex")
     if not dbg or not rel:
-        pytest.skip("нужны --debug-hex и --release-hex")
+        pytest.skip("needs --debug-hex and --release-hex")
     dev.close()
     try:
         out = _flash(Path(dbg), dev.name)
@@ -186,14 +186,14 @@ def test_iwdg_reset_on_hang(dev, request, record_property):
                 reply += p.read(256)
             t_hang = time.monotonic()
             assert reply.startswith(b"OK hanging"), reply
-            # во время зависания прибор не отвечает
+            # the instrument does not answer while hung
             p.write(b"PING\r\n")
             time.sleep(0.3)
             assert b"PONG" not in p.read(256)
-        # Момент сброса оценивается по самому прибору: время до первого ответа после
-        # перезапуска минус его UPTIME (обнаружение отключения порта в Windows запаздывает)
-        assert _wait_port(dev.name, False, 5.0) is not None, "порт не пропал: сброса не было"
-        assert _wait_port(dev.name, True, 10.0) is not None, "порт не вернулся после сброса"
+        # The reset moment is estimated by the instrument itself: time to the first reply after
+        # restart minus its UPTIME (Windows detects the port disconnect late)
+        assert _wait_port(dev.name, False, 5.0) is not None, "port did not disappear: no reset"
+        assert _wait_port(dev.name, True, 10.0) is not None, "port did not come back after reset"
         time.sleep(0.3)
         d = Device(dev.name)
         try:
@@ -203,13 +203,13 @@ def test_iwdg_reset_on_hang(dev, request, record_property):
             dt = (t_q - t_hang) - uptime_s
             record_property("iwdg_reset_after_hang_s", f"{dt:.2f}")
             assert kv["RESET"] == "IWDG", kv
-            assert dt <= 1.5, f"сброс через {dt:.2f} с"
+            assert dt <= 1.5, f"reset after {dt:.2f} s"
             fault = d.query("FAULT?")
             assert any(l.startswith("FAULT watchdog reset RESET=IWDG") for l in fault), fault
             assert d.query("PING") == ["PONG"]
         finally:
             d.close()
-        print(f"IWDG: сброс через {dt:.2f} с после DBG:HANG")
+        print(f"IWDG: reset {dt:.2f} s after DBG:HANG")
     finally:
         _flash(Path(rel), dev.name)
         time.sleep(0.5)
@@ -230,7 +230,7 @@ def uart(request):
     time.sleep(0.3)
     if b"PONG" not in p.read(256):
         p.close()
-        pytest.skip(f"{UART_DEFERRED}: нет ответа PING на {name}")
+        pytest.skip(f"{UART_DEFERRED}: no PING reply on {name}")
     yield p
     p.close()
 
@@ -251,9 +251,9 @@ def test_uart_1000_commands_no_leak_to_usb(dev, uart):
         if i % 200 == 0:
             assert dev.query("PING") == ["PONG"]
     lines = _uart_read_lines(uart, 1000, 30.0)
-    assert lines.count("PONG") == 1000, f"UART: {len(lines)} строк"
+    assert lines.count("PONG") == 1000, f"UART: {len(lines)} lines"
     time.sleep(0.3)
-    assert dev.port.read(65536) == b"", "ответы USART1 попали в USB"
+    assert dev.port.read(65536) == b"", "USART1 replies leaked into USB"
     _, u = comm(dev)
     assert int(u["FE"]) == 0 and int(u["NE"]) == 0 and int(u["ORE"]) == 0 and int(u["LOST"]) == 0, u
 

@@ -1,73 +1,73 @@
 /*
- * Чистые вычисления без обращения к HAL и регистрам: CRC 1-Wire, разбор кадра DHT22,
- * перевод кода DS18B20, статистика выборки АЦП, отношение и ppm.
- * Используется прошивкой и модульными тестами на ПК (tests/host).
+ * Pure computations without HAL or register access: 1-Wire CRC, DHT22 frame decoding,
+ * DS18B20 code conversion, ADC sample statistics, ratio and ppm.
+ * Used by the firmware and by host unit tests (tests/host).
  */
 #ifndef SENSOR_MATH_H
 #define SENSOR_MATH_H
 
 #include <stdint.h>
 
-/* CRC-8 Maxim/Dallas (полином x^8+x^5+x^4+1, 0x8C в отражённом виде), начальное 0.
- * Для блока вместе с его CRC результат равен 0. */
+/* CRC-8 Maxim/Dallas (polynomial x^8+x^5+x^4+1, 0x8C reflected), initial value 0.
+ * For a block including its CRC the result is 0. */
 uint8_t sm_crc8_maxim(const uint8_t *buf, int len);
 
-/* Контрольная сумма кадра DHT22: младший байт суммы первых четырёх байтов */
+/* DHT22 frame checksum: low byte of the sum of the first four bytes */
 uint8_t sm_dht22_checksum(const uint8_t raw[5]);
 
-/* Разбор кадра DHT22 (40 бит). 1 — сумма сошлась, rh в %, temp_c в °C; 0 — ошибка суммы
- * (rh и temp_c не изменяются). */
+/* Decode a DHT22 frame (40 bits). 1 = checksum OK, rh in %, temp_c in °C; 0 = checksum error
+ * (rh and temp_c unchanged). */
 int sm_dht22_decode(const uint8_t raw[5], double *rh, double *temp_c);
 
-/* Перевод сырого кода DS18x20 в °C. family — первый байт ROM, config — байт 4 блокнота.
- * res_bits (может быть NULL) — разрешение, бит. */
+/* Convert a raw DS18x20 code to °C. family = first ROM byte, config = scratchpad byte 4.
+ * res_bits (may be NULL) = resolution, bits. */
 double sm_ds18b20_temp(int16_t raw, uint8_t family, uint8_t config, uint8_t *res_bits);
 
-/* Среднее и СКО одного отсчёта по сумме и сумме квадратов n отсчётов (n > 0) */
+/* Mean and SD of one sample from the sum and sum of squares of n samples (n > 0) */
 void sm_stats(double sum, double sum2, uint32_t n, double *mean, double *sd);
 
-/* Отношение напряжения узла к VREF+ по коду 16-битного АЦП.
- * Временная формула (код + 0,5) / 65536: середина ступени кода. Единственное место, где
- * задаётся перевод кода в отношение; после калибровки по REF будет заменена здесь же. */
+/* Ratio of the node voltage to VREF+ from a 16-bit ADC code.
+ * Provisional formula (code + 0.5) / 65536: middle of the code step. The only place where
+ * code-to-ratio conversion is defined; after calibration against REF it will be replaced here. */
 double sm_adc_ratio(double code);
 
-/* Отклонение отношения от номинала 0,5 (делитель R6 = R7), ppm */
+/* Deviation of the ratio from the nominal 0.5 (divider R6 = R7), ppm */
 double sm_ppm_from_half(double ratio);
 
-/* VDDA по VREFINT: vref_cal_mv — напряжение калибровки (мВ), cal — заводской код,
- * code — измеренный средний код. 0 при code <= 0. */
+/* VDDA from VREFINT: vref_cal_mv = calibration voltage (mV), cal = factory code,
+ * code = measured mean code. 0 when code <= 0. */
 double sm_vdda(double vref_cal_mv, uint16_t cal, double code);
 
-/* ---------- NTC в делителе: R_top от VREF+ к узлу, NTC от узла к AGND ---------- */
+/* ---------- NTC in a divider: R_top from VREF+ to the node, NTC from the node to AGND ---------- */
 
 #define SM_T0_K          273.15
 #define SM_T25_K         298.15
-#define SM_Q_OPEN        0.985     /* q выше — обрыв NTC */
-#define SM_Q_SHORT       0.015     /* q ниже — КЗ */
-#define SM_REF_DRIFT_PPM 2000.0    /* |отклонение REF от 0,5| выше — дрейф */
+#define SM_Q_OPEN        0.985     /* q above: NTC open */
+#define SM_Q_SHORT       0.015     /* q below: short */
+#define SM_REF_DRIFT_PPM 2000.0    /* |REF deviation from 0.5| above: drift */
 
-/* Сопротивление нижнего плеча по отношению q: R = R_top * q / (1 - q).
- * При q <= 0 возвращает 0, при q >= 1 — HUGE_VAL. */
+/* Lower leg resistance from ratio q: R = R_top * q / (1 - q).
+ * Returns 0 for q <= 0, HUGE_VAL for q >= 1. */
 double sm_ntc_resistance(double q, double r_top);
 
-/* Температура NTC по модели BETA, °C: 1/T = 1/T25 + ln(R/R25)/B */
+/* NTC temperature by the BETA model, °C: 1/T = 1/T25 + ln(R/R25)/B */
 double sm_ntc_beta_temp(double r, double r25, double beta);
 
-/* Обратная функция: сопротивление NTC при температуре t_c, Ом */
+/* Inverse: NTC resistance at temperature t_c, Ω */
 double sm_ntc_beta_resistance(double t_c, double r25, double beta);
 
-/* ---------- Поправка смещения от среднего входного тока АЦП (опыт SPP 04.12.2026) ----------
- * Каждое преобразование подзаряжает конденсатор выборки C от уровня q_r·VREF до входного;
- * средний ток течёт через сопротивление источника Rth и смещает отношение:
+/* ---------- Offset correction for the average ADC input current (SPP experiment 2026-12-04) ----------
+ * Each conversion recharges the sampling capacitor C from the level q_r·VREF to the input;
+ * the average current flows through the source resistance Rth and shifts the ratio:
  *   q_meas = q - f·C·Rth·(q - q_r),   Rth = R_top·q + R_ser
- * (R_top || нижнее плечо = R_top·q по Тевенину; R_ser — резистор фильтра 1 кОм у вывода).
- * f — преобразований в секунду в окне канала (SPP · частота сети · OVS). Модель проверена
- * на REF и свободных каналах (tools/adc_offset.py — та же формула). */
-#define SM_ADC_CS_DEFAULT  4.0e-12   /* Ф */
+ * (R_top || lower leg = R_top·q by Thevenin; R_ser = 1 kΩ filter resistor at the pin).
+ * f = conversions per second within the channel window (SPP · mains frequency · OVS). The model was checked
+ * on REF and unused channels (tools/adc_offset.py uses the same formula). */
+#define SM_ADC_CS_DEFAULT  4.0e-12   /* F */
 #define SM_ADC_QR_DEFAULT  0.196
-#define SM_ADC_RSER        1000.0    /* Ом */
+#define SM_ADC_RSER        1000.0    /* Ω */
 
-/* Исправленное q по измеренному (четыре итерации). q вне (0, 1) или f·C <= 0 — без изменений. */
+/* Corrected q from the measured one (four iterations). q outside (0, 1) or f·C <= 0: unchanged. */
 double sm_adc_corr_q(double q_meas, double f_conv, double c_s, double q_r, double r_top,
                      double r_ser);
 
@@ -79,101 +79,101 @@ enum {
   SM_ST_OFF,
 };
 
-/* Состояние канала делителя по q; для REF (is_ref) ещё и дрейф от 0,5 */
+/* Divider channel state from q; for REF (is_ref) also drift from 0.5 */
 int sm_channel_status(double q, int is_ref);
 const char *sm_status_str(int st);
 
-/* ---------- окно интегрирования, кратное периоду сети ---------- */
+/* ---------- integration window, a multiple of the mains period ---------- */
 
 typedef struct {
-  uint32_t ticks_per_sample;  /* период запуска АЦП в тактах таймера */
-  uint32_t samples;           /* отсчётов в окне */
-  uint64_t window_ticks;      /* длина окна в тактах таймера */
-  double   window_s;          /* длина окна, с */
+  uint32_t ticks_per_sample;  /* ADC trigger period, timer ticks */
+  uint32_t samples;           /* samples in the window */
+  uint64_t window_ticks;      /* window length, timer ticks */
+  double   window_s;          /* window length, s */
 } sm_window_t;
 
-/* План окна: timer_hz — такт таймера, line_hz — 50 или 60, nplc — число периодов сети,
- * samples_per_plc — отсчётов на период. 1 — план точный (все деления нацело, период
- * таймера не длиннее 65536 тактов и не короче min_ticks); 0 — такой план невозможен. */
+/* Window plan: timer_hz = timer clock, line_hz = 50 or 60, nplc = number of mains periods,
+ * samples_per_plc = samples per period. 1 = exact plan (all divisions are integer, timer
+ * period not longer than 65536 ticks and not shorter than min_ticks); 0 = no such plan. */
 int sm_window_plan(uint32_t timer_hz, uint32_t line_hz, uint32_t nplc,
                    uint32_t samples_per_plc, uint32_t min_ticks, sm_window_t *w);
 
-/* ---------- аппаратная передискретизация АЦП (oversampling) ---------- */
+/* ---------- hardware ADC oversampling ---------- */
 
-/* Время выборки АЦП H7 в полутактах: 1,5 2,5 8,5 16,5 32,5 64,5 387,5 810,5 такта
- * (индекс 0..7 — код поля SMP). Преобразование 16 бит добавляет 8,5 такта. */
+/* H7 ADC sampling time in half-cycles: 1.5 2.5 8.5 16.5 32.5 64.5 387.5 810.5 cycles
+ * (index 0..7 = SMP field code). A 16-bit conversion adds 8.5 cycles. */
 #define SM_SMP_N          8
 #define SM_CONV16_HALF    17U
 extern const uint16_t sm_smp_half[SM_SMP_N];
 
 typedef struct {
-  uint32_t ratio;           /* преобразований на один запуск (1 — без передискретизации) */
-  int      smp;             /* индекс времени выборки 0..7 */
-  double   burst_s;         /* длительность серии ratio преобразований, с */
+  uint32_t ratio;           /* conversions per trigger (1 = no oversampling) */
+  int      smp;             /* sampling time index 0..7 */
+  double   burst_s;         /* duration of a burst of `ratio` conversions, s */
 } sm_ovs_t;
 
-/* Самое длинное время выборки, при котором серия из ratio преобразований на частоте adc_hz
- * укладывается в budget_s (часть периода запуска). ratio — степень двойки 1..1024,
- * smp_max — наибольший допустимый индекс. 1 — план есть; 0 — нет. */
+/* Longest sampling time at which a burst of `ratio` conversions at adc_hz
+ * fits into budget_s (part of the trigger period). ratio is a power of two 1..1024,
+ * smp_max is the largest allowed index. 1 = plan found; 0 = none. */
 int sm_ovs_plan(uint32_t adc_hz, uint32_t ratio, double budget_s, int smp_max, sm_ovs_t *o);
 
-/* Сумма ratio 16-битных кодов в регистре данных (сдвиг 0) -> средний код */
+/* Sum of `ratio` 16-bit codes in the data register (shift 0) -> mean code */
 double sm_ovs_code(uint32_t acc, uint32_t ratio);
 
-/* ---------- датчик температуры кристалла ---------- */
+/* ---------- die temperature sensor ---------- */
 
-/* T = (t2 - t1) / (cal2 - cal1) * (code * vdda / vcal - cal1) + t1; коды 16 бит, vcal — В */
+/* T = (t2 - t1) / (cal2 - cal1) * (code * vdda / vcal - cal1) + t1; 16-bit codes, vcal in V */
 double sm_mcu_temp(double code, double vdda, double vcal, uint16_t cal1, uint16_t cal2,
                    double t1, double t2);
 
-/* ---------- средние по периодам сети внутри окна ---------- */
+/* ---------- per-mains-period means within a window ---------- */
 
-/* Среднее и СКО (n - 1) значений; при n < 2 СКО 0 */
+/* Mean and SD (n - 1) of the values; SD 0 for n < 2 */
 void sm_mean_sd(const double *x, int n, double *mean, double *sd);
 
-/* Медиана (n <= 16), массив не изменяется */
+/* Median (n <= 16), the array is not modified */
 double sm_median(const double *x, int n);
 
-/* Отбраковка Хампеля: |x - медиана| > max(k * 1,4826 * MAD, floor). Только при
- * n >= SM_HAMPEL_MIN_N (MAD по меньшему числу значений слишком неустойчив).
- * rejected[i] = 1 для отброшенных (может быть NULL); *mean_kept — среднее оставшихся.
- * Возвращает число отброшенных. 0.9: k = 5, нижний порог 3 LSB (решение владельца). */
+/* Hampel rejection: |x - median| > max(k * 1.4826 * MAD, floor). Only when
+ * n >= SM_HAMPEL_MIN_N (MAD over fewer values is too unstable).
+ * rejected[i] = 1 for rejected values (may be NULL); *mean_kept = mean of the rest.
+ * Returns the number rejected. 0.9: k = 5, floor 3 LSB (owner's decision). */
 #define SM_HAMPEL_K      5.0
 #define SM_HAMPEL_FLOOR  3.0
 #define SM_HAMPEL_MIN_N  5
 int sm_hampel(const double *x, int n, double k, double floor_abs, uint8_t *rejected,
               double *mean_kept);
 
-/* ---------- DS18B20: проверка блокнота ---------- */
+/* ---------- DS18B20: scratchpad check ---------- */
 
 enum {
   SM_DS_OK = 0,
-  SM_DS_CRC,      /* CRC блокнота не сошлась */
-  SM_DS_ZERO,     /* все 9 байтов 0 (CRC тоже 0): датчик не ответил, линия в 0 */
-  SM_DS_POR,      /* 85,0 °C — значение после включения питания, преобразования не было */
+  SM_DS_CRC,      /* scratchpad CRC mismatch */
+  SM_DS_ZERO,     /* all 9 bytes are 0 (CRC too): the sensor did not answer, line held low */
+  SM_DS_POR,      /* 85.0 °C: power-up value, no conversion happened */
 };
 
-/* Проверка блокнота (9 байтов) и перевод в °C: family — первый байт ROM.
- * raw, t_c, res_bits заполняются только при SM_DS_OK (res_bits может быть NULL). */
+/* Check a scratchpad (9 bytes) and convert to °C: family = first ROM byte.
+ * raw, t_c, res_bits are filled only for SM_DS_OK (res_bits may be NULL). */
 int sm_ds18b20_check(const uint8_t sp[9], uint8_t family, int16_t *raw, double *t_c,
                      uint8_t *res_bits);
 const char *sm_ds_status_str(int st);
 
-/* ---------- DHT22: кадр по меткам времени спадов линии ---------- */
+/* ---------- DHT22: frame from falling-edge timestamps ---------- */
 
-/* После отпускания линии хостом: спад F0 — начало отклика датчика (80 мкс 0 + 80 мкс 1),
- * F1 — начало бита 0; бит i определяется интервалом F(i+2) - F(i+1): 50 мкс 0 + 26..28 мкс 1
- * (бит 0, около 77 мкс) или 70 мкс 1 (бит 1, около 120 мкс). Всего 42 спада. */
+/* After the host releases the line: edge F0 starts the sensor response (80 µs low + 80 µs high),
+ * F1 starts bit 0; bit i is given by the interval F(i+2) - F(i+1): 50 µs low + 26..28 µs high
+ * (bit 0, about 77 µs) or 70 µs high (bit 1, about 120 µs). 42 edges in total. */
 #define SM_DHT_FALLS        42
-#define SM_DHT_BIT_SPLIT_US 98U       /* граница 0/1 */
+#define SM_DHT_BIT_SPLIT_US 98U       /* 0/1 threshold */
 enum {
   SM_DHT_OK = 0,
-  SM_DHT_NO_RESP,  /* нет спадов */
-  SM_DHT_SHORT,    /* спадов меньше 42 — кадр оборвался */
-  SM_DHT_FRAME,    /* интервал вне допуска или лишние спады */
-  SM_DHT_CRC,      /* контрольная сумма */
+  SM_DHT_NO_RESP,  /* no edges */
+  SM_DHT_SHORT,    /* fewer than 42 edges: frame cut short */
+  SM_DHT_FRAME,    /* interval out of tolerance or extra edges */
+  SM_DHT_CRC,      /* checksum */
 };
-/* t — значения счётчика тактов (с переполнением), ticks_per_us — тактов на мкс */
+/* t = cycle counter values (with wraparound), ticks_per_us = ticks per µs */
 int sm_dht22_from_falls(const uint32_t *t, int n, uint32_t ticks_per_us, uint8_t raw[5]);
 
 #endif /* SENSOR_MATH_H */

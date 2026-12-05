@@ -1,22 +1,22 @@
-"""Длительная проверка связи с HSL-TMP H750 по USB CDC (нужен pyserial).
+"""Long-term link test of the HSL-TMP H750 over USB CDC (needs pyserial).
 
-Каждые --interval с: PING -> PONG. Каждые 10 с: INFO? (основной цикл идёт, сброса не было,
-время работы растёт). Каждые 60 с: TEMP?, DHT?, REF?, COMM?. Каждые --reopen-every мин:
-порт закрывается на --reopen-gap с, после открытия первая строка должна быть ответом
-на первую команду. Итоги — раз в час и в конце (и по Ctrl+C); код возврата 0, если ошибок
-не было.
+Every --interval s: PING -> PONG. Every 10 s: INFO? (main loop running, no reset,
+uptime growing). Every 60 s: TEMP?, DHT?, REF?, COMM?. Every --reopen-every min:
+the port is closed for --reopen-gap s, after reopening the first line must be the reply
+to the first command. Totals every hour and at the end (and on Ctrl+C); exit code 0 if there were
+no errors.
 
-Пока идёт прогон, ПК не уходит в сон: запрос SYSTEM_REQUIRED через SetThreadExecutionState
-(глобальные настройки питания не меняются, запрос снимается при выходе). Если порт пропал,
-событие пишется в журнал с отметкой времени, переподключение — каждые 5 с до конца прогона;
-каждая потеря порта считается ошибкой (PORT_LOST в итогах).
+While the run is going the PC does not sleep: SYSTEM_REQUIRED request via SetThreadExecutionState
+(global power settings are not changed, the request is released on exit). If the port disappears,
+the event is logged with a timestamp and reconnection is tried every 5 s until the end of the run;
+each port loss counts as an error (PORT_LOST in the totals).
 
-С --csv (прошивка 0.8 и новее) каждые --data-interval с записывается строка NTC?: коды и
-отношения REF и T5, температура T5, СКО по периодам, температура кристалла из INFO? —
-для девиации Аллана (tools/allan.py).
+With --csv (firmware 0.8 and newer) an NTC? row is written every --data-interval s: codes and
+ratios of REF and T5, T5 temperature, per-period SD, die temperature from INFO?,
+for the Allan deviation (tools/allan.py).
 
 python tools/soak.py --hours 12 --log test/reports/0.7/soak_12h.log
-python tools/soak.py --hours 0.05 --reopen-every 1 --reopen-gap 5     # короткая проверка
+python tools/soak.py --hours 0.05 --reopen-every 1 --reopen-gap 5     # quick check
 python tools/soak.py --hours 9 --log test/reports/night/soak.log --csv test/reports/night/adc.csv
 """
 import argparse
@@ -36,7 +36,7 @@ ES_SYSTEM_REQUIRED = 0x00000001
 
 
 def keep_awake(on):
-    """Запретить (on) или снова разрешить сон ПК на время работы процесса. 1 — успешно."""
+    """Prevent (on) or allow again PC sleep while the process runs. 1 = success."""
     if sys.platform != "win32":
         return 0
     flags = ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if on else 0)
@@ -79,13 +79,13 @@ class Soak:
     def open(self):
         name = self.name or find_port()
         if not name:
-            raise serial.SerialException("порт 0483:5740 не найден")
+            raise serial.SerialException("port 0483:5740 not found")
         self.name = name
         self.port = serial.Serial(name, 115200, timeout=0.05, write_timeout=2)
         time.sleep(0.3)
         stray = self.port.read(4096)
         if stray:
-            self.error(f"вывод без запроса при открытии: {stray[:120]!r}")
+            self.error(f"unsolicited output on open: {stray[:120]!r}")
 
     def close(self):
         if self.port:
@@ -102,7 +102,7 @@ class Soak:
     def query(self, cmd, total_s=3.0, quiet_s=0.25):
         self.n["cmd"] += 1
         if self.port is None:
-            raise serial.SerialException("порт не открыт")
+            raise serial.SerialException("port not open")
         self.port.reset_input_buffer()
         self.port.write(cmd.encode("ascii") + b"\r\n")
         lines, start = [], time.monotonic()
@@ -130,7 +130,7 @@ class Soak:
         return None
 
     def reconnect(self):
-        """Порт пропал: переподключение каждые 5 с до конца прогона. 1 — порт вернулся."""
+        """Port lost: reconnect every 5 s until the end of the run. 1 = port came back."""
         self.n["reconnect"] += 1
         self.n["port_lost"] += 1
         self.close()
@@ -145,7 +145,7 @@ class Soak:
             self.log(f"reconnected after {time.monotonic() - t0:.0f} s")
             self.last_info = None
             return 1
-        self.log(f"ERROR порт не вернулся до конца прогона ({time.monotonic() - t0:.0f} с)")
+        self.log(f"ERROR port did not come back before the end of the run ({time.monotonic() - t0:.0f} s)")
         return 0
 
     def check_info(self):
@@ -156,13 +156,13 @@ class Soak:
         cur = (int(kv["UPTIME"].rstrip("ms")), int(kv["LOOPS"]))
         if self.last_info:
             if cur[0] < self.last_info[0]:
-                self.error(f"прибор перезапустился: {lines[3]}")
-            # LOOPS — счётчик uint32: при ~280 тыс. проходов/с переполняется раз в ~4,3 ч
+                self.error(f"instrument restarted: {lines[3]}")
+            # LOOPS is a uint32 counter: at ~280k passes/s it wraps every ~4.3 h
             elif (cur[1] - self.last_info[1]) % (1 << 32) == 0:
-                self.error(f"основной цикл стоит: {lines[3]}")
+                self.error(f"main loop stalled: {lines[3]}")
         self.tmcu = kv.get("TMCU", "").rstrip("C")
         if int(kv["LOOPMAX"].rstrip("us")) > 25000:
-            self.error(f"долгий проход цикла: {lines[3]}")
+            self.error(f"long loop pass: {lines[3]}")
         self.last_info = cur
 
     def reopen_cycle(self):
@@ -178,7 +178,7 @@ class Soak:
         try:
             self.open()
         except (serial.SerialException, OSError) as e:
-            self.error(f"открытие после паузы: {e}")
+            self.error(f"open after pause: {e}")
             self.reconnect()
             return
         self.check("PING", lambda l: l == ["PONG"])
@@ -214,7 +214,7 @@ class Soak:
                 self.open()
                 self.log(f"IDN {self.query('*IDN?')}")
             except (serial.SerialException, OSError) as e:
-                self.error(f"открытие порта: {e}")
+                self.error(f"port open: {e}")
                 self.reconnect()
             self.loop()
         except KeyboardInterrupt:
@@ -270,13 +270,13 @@ def main():
     ap.add_argument("--port")
     ap.add_argument("--hours", type=float, default=12.0)
     ap.add_argument("--interval", type=float, default=0.5)
-    ap.add_argument("--reopen-every", type=float, default=30.0, help="мин")
-    ap.add_argument("--reopen-gap", type=float, default=60.0, help="с")
+    ap.add_argument("--reopen-every", type=float, default=30.0, help="min")
+    ap.add_argument("--reopen-gap", type=float, default=60.0, help="s")
     ap.add_argument("--log")
-    ap.add_argument("--csv", help="запись NTC? для tools/allan.py (прошивка 0.8+)")
-    ap.add_argument("--data-interval", type=float, default=10.0, help="с")
+    ap.add_argument("--csv", help="write NTC? rows for tools/allan.py (firmware 0.8+)")
+    ap.add_argument("--data-interval", type=float, default=10.0, help="s")
     ap.add_argument("--dry-run", action="store_true",
-                    help="без платы: проверить аргументы, поиск порта, запись журналов и выйти")
+                    help="no board: check arguments, port search, log writing and exit")
     args = ap.parse_args()
     if args.dry_run:
         sys.exit(dry_run(args))
@@ -284,7 +284,7 @@ def main():
 
 
 def dry_run(args):
-    """Проверка окружения (Windows и Linux) без обмена с прибором. 0 — всё готово, кроме платы."""
+    """Environment check (Windows and Linux) without talking to the instrument. 0 = all ready except the board."""
     ok = True
     print(f"platform={sys.platform} python={sys.version.split()[0]} pyserial={serial.__version__}")
     ports = [f"{p.device} {p.vid:04x}:{p.pid:04x}" if p.vid else p.device for p in list_ports.comports()]

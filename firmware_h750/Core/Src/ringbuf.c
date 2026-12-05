@@ -1,6 +1,6 @@
 /*
- * Кольцевой буфер байтов SPSC (см. ringbuf.h). head и tail растут без ограничения,
- * индекс в массиве — по маске; заполненность = head - tail.
+ * SPSC byte ring buffer (see ringbuf.h). head and tail grow without limit,
+ * the array index is taken by mask; fill level = head - tail.
  */
 #include "ringbuf.h"
 

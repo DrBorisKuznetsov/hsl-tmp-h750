@@ -1,11 +1,11 @@
 /*
- * minitest — минимальный набор проверок для модульных тестов на ПК (вместо Unity,
- * чтобы не зависеть от загрузки сторонних файлов). Один заголовок, без зависимостей.
+ * minitest: a minimal set of checks for host unit tests (instead of Unity,
+ * to avoid depending on third-party downloads). One header, no dependencies.
  *
  *   MT_TEST(name) { MT_ASSERT(cond); MT_ASSERT_EQ_INT(a, b); MT_ASSERT_NEAR(a, b, eps); }
  *   int main(void) { MT_RUN(name); return MT_REPORT(); }
  *
- * Код возврата MT_REPORT(): 0 — все проверки прошли, 1 — есть ошибки (для ctest).
+ * MT_REPORT() return code: 0 = all checks passed, 1 = failures (for ctest).
  */
 #ifndef MINITEST_H
 #define MINITEST_H

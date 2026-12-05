@@ -1,16 +1,16 @@
-"""Поправка смещения АЦП от среднего входного тока (модель опыта SPP 04.12.2026).
+"""ADC offset correction for the average input current (model from the SPP experiment, 2026-12-04).
 
-Каждое преобразование подзаряжает конденсатор выборки АЦП (C ~ 4 пФ) от уровня q_r·VREF до
-входного; средний ток f·C·(V - q_r·VREF) течёт через сопротивление источника и смещает
-отношение:   q_meas = q - f·C·Rth·(q - q_r),
-где f — преобразований в секунду в окне канала (SPP · частота сети · OVS),
-Rth — сопротивление источника на выводе: делитель RTOP / нижнее плечо по Тевенину
-(RTOP·R_низ/(RTOP+R_низ) = RTOP·q) плюс последовательный резистор фильтра 1 кОм.
-Параметры по опыту SPP: C = 4,0 пФ, q_r = 0,196 (сводят REF и свободные каналы; на T5 при одном
-SPP модель не проверить — нужен постоянный резистор на входе).
+Each conversion recharges the ADC sampling capacitor (C ~ 4 pF) from the level q_r·VREF to
+the input; the average current f·C·(V - q_r·VREF) flows through the source resistance and shifts
+the ratio:   q_meas = q - f·C·Rth·(q - q_r),
+where f = conversions per second within the channel window (SPP · mains frequency · OVS),
+Rth = source resistance at the pin: the RTOP / lower leg divider by Thevenin
+(RTOP·R_low/(RTOP+R_low) = RTOP·q) plus the 1 kOhm series filter resistor.
+Parameters from the SPP experiment: C = 4.0 pF, q_r = 0.196 (they reconcile REF and the free channels; on T5 at a single
+SPP the model cannot be checked: a fixed resistor at the input is needed).
 
-Пересчёт файла tools/roomlog.py: рядом с исходным пишется <имя>_corr.csv с новыми столбцами
-(исходник не меняется) и печатается величина поправки.
+Reprocessing of a tools/roomlog.py file: <name>_corr.csv with new columns is written next to the source
+(the source is not modified) and the size of the correction is printed.
 python tools/adc_offset.py ~/roomlog/roomlog_2026-12-04.csv [--spp 128 --line 50 --ovs 1]
 """
 import argparse
@@ -25,7 +25,7 @@ R_SER = 1000.0
 
 
 def corr_q(q_meas, f_conv, c_s=4.0e-12, q_r=0.196, r_top=100000.0, r_ser=R_SER):
-    """Исправленное q по измеренному (четыре итерации; модель — см. описание модуля)."""
+    """Corrected q from the measured one (four iterations; model in the module docstring)."""
     if not (0.0 < q_meas < 1.0):
         return q_meas
     q = q_meas
@@ -51,9 +51,9 @@ def main():
     ap.add_argument("--spp", type=float, default=128)
     ap.add_argument("--line", type=float, default=50)
     ap.add_argument("--ovs", type=float, default=1)
-    ap.add_argument("--cs", type=float, default=4.0, help="пФ")
+    ap.add_argument("--cs", type=float, default=4.0, help="pF")
     ap.add_argument("--qr", type=float, default=0.196)
-    ap.add_argument("--rtop", type=float, default=100000.0, help="RTOP NTC-каналов и REF")
+    ap.add_argument("--rtop", type=float, default=100000.0, help="RTOP of the NTC channels and REF")
     ap.add_argument("--r25", type=float, default=100000.0)
     ap.add_argument("--beta", type=float, default=3950.0)
     a = ap.parse_args()
@@ -62,7 +62,7 @@ def main():
     with open(a.csv, encoding="utf-8") as fi:
         rows = list(csv.DictReader(fi))
     if not rows:
-        print("пустой файл")
+        print("empty file")
         return 1
     ntc = [c for c in ("T1", "T2", "T3", "T4", "T5") if any(r.get(c) for r in rows)]
     extra = []
@@ -95,7 +95,7 @@ def main():
                 r["dq_REF"] = f"{qc - q:.7f}"
                 dq["REF"].append(qc - q)
             w.writerow(r)
-    print(f"{out_path}: {len(rows)} строк; f = {f:.0f} преобразований/с, C = {a.cs} пФ, q_r = {a.qr}")
+    print(f"{out_path}: {len(rows)} rows; f = {f:.0f} conversions/s, C = {a.cs} pF, q_r = {a.qr}")
     for c in ntc:
         if dt[c]:
             print(f"  {c}: dq = {statistics.fmean(dq[c]):+.2e} ({min(dq[c]):+.2e}..{max(dq[c]):+.2e}), "
@@ -104,7 +104,7 @@ def main():
         refc = [float(r["REF_q_corr"]) for r in rows if r.get("REF_q_corr")]
         ref = [float(r["REF_q"]) for r in rows if r.get("REF_q")]
         print(f"  REF: dq = {statistics.fmean(dq['REF']):+.2e}; q {statistics.fmean(ref):.7f} -> "
-              f"{statistics.fmean(refc):.7f} ({(statistics.fmean(refc) / 0.5 - 1) * 1e6:+.0f} ppm от 0,5)")
+              f"{statistics.fmean(refc):.7f} ({(statistics.fmean(refc) / 0.5 - 1) * 1e6:+.0f} ppm from 0.5)")
     return 0
 
 

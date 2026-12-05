@@ -1,4 +1,4 @@
-/* STM32H750VB: 128 КБ внутренней flash; данные и стек — в DTCM 128 КБ */
+/* STM32H750VB: 128 KB internal flash; data and stack in 128 KB DTCM */
 ENTRY(Reset_Handler)
 
 _estack = ORIGIN(DTCMRAM) + LENGTH(DTCMRAM);
@@ -97,7 +97,7 @@ SECTIONS
     __bss_end__ = _ebss;
   } >DTCMRAM
 
-  /* Не обнуляется при старте: запись о сбое переживает программный сброс */
+  /* Not cleared at startup: the fault record survives a software reset */
   .noinit (NOLOAD) :
   {
     . = ALIGN(4);
@@ -106,7 +106,7 @@ SECTIONS
     . = ALIGN(4);
   } >DTCMRAM
 
-  /* Буферы DMA: DTCM для DMA1/DMA2 недоступна, поэтому AXI SRAM (не обнуляется) */
+  /* DMA buffers: DTCM is not reachable by DMA1/DMA2, so AXI SRAM (not cleared) */
   .dma_buffer (NOLOAD) :
   {
     . = ALIGN(32);

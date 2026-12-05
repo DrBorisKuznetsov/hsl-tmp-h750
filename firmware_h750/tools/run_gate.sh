@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# Ворота выпуска на Linux (сервер Гермес). Аналог tools/run_gate.ps1 без сборки ARM:
-# образ собирается на ПК и передаётся (-b), здесь — модульные тесты, запись, тесты на плате.
+# Release gate on Linux (Hermes server). Counterpart of tools/run_gate.ps1 without the ARM build:
+# the image is built on the PC and passed in (-b); here: unit tests, flashing, on-board tests.
 #
 #   tools/run_gate.sh -b fw.bin [-p /dev/ttyACM0] [-m "stage0 or stage1 or stage2 or stage3"]
 #                     [--skip-flash] [--skip-board] [--bench lab|hermes]
-#   tools/run_gate.sh --soak HOURS [-p port] [--tag NAME]   # ночной прогон под systemd --user
-#   tools/run_gate.sh --soak HOURS --dry-run                # проверка окружения без платы
+#   tools/run_gate.sh --soak HOURS [-p port] [--tag NAME]   # overnight run under systemd --user
+#   tools/run_gate.sh --soak HOURS --dry-run                # environment check without a board
 #
-#   G2 модульные тесты (gcc, -Wall -Wextra -Werror; список из tests/host/CMakeLists.txt)
-#   G3 запись через DFU (tools/flash_dfu.sh), проверка *IDN?
+#   G2 unit tests (gcc, -Wall -Wextra -Werror; list from tests/host/CMakeLists.txt)
+#   G3 flashing via DFU (tools/flash_dfu.sh), *IDN? check
 #   G4 pytest -m regression;  G5 pytest -m <markers>
-# --bench hermes: плата питается от USB сервера (известная наводка) — шумовые пределы тестов
-#   (фикстура noise_limit в tests/board/conftest.py) дают WARN с цифрами, а не FAIL; по умолчанию lab.
-# Проверка IWDG (запись отладочной сборки) здесь пропускается: --debug-hex не передаётся.
-# Отчёт: test/reports/<версия>/hermes_<дата>/ (логи, junit, summary.md). Код 0 — всё прошло.
+# --bench hermes: the board is powered from the server USB (known interference); test noise limits
+#   (noise_limit fixture in tests/board/conftest.py) give WARN with numbers instead of FAIL; default lab.
+# The IWDG check (flashing the debug build) is skipped here: --debug-hex is not passed.
+# Report: test/reports/<version>/hermes_<date>/ (logs, junit, summary.md). Exit code 0 = all passed.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -48,7 +48,7 @@ find_port() {
   "$PY" -c 'from serial.tools import list_ports as l; p=[x.device for x in l.comports() if (x.vid,x.pid)==(0x0483,0x5740)]; print(p[0] if len(p)==1 else "")'
 }
 
-# ---------- ночной прогон ----------
+# ---------- overnight run ----------
 if [ -n "$SOAK" ]; then
   if [ $DRY -eq 1 ]; then
     "$PY" tools/soak.py --dry-run --hours "$SOAK" ${PORT:+--port "$PORT"}       --log "$REP/soak.log" --csv "$REP/adc.csv"
@@ -70,10 +70,10 @@ ok_all=1
 gate() { NAMES+=("$1"); RESULTS+=("$2"); DETAILS+=("$3"); [ "$2" = PASS ] || ok_all=0
          echo "$1: $2  $3"; }
 
-# ---------- G2 модульные тесты ----------
+# ---------- G2 unit tests ----------
 mkdir -p build/host_linux
 g2=PASS; tests=0; checks=0; fails=0; built=0
-# блоки hsl_host_test(имя  файлы...) из CMakeLists.txt
+# hsl_host_test(name  files...) blocks from CMakeLists.txt
 while read -r name srcs; do
   [ -n "$name" ] || continue
   files=""
@@ -99,7 +99,7 @@ done < <(awk '/^hsl_host_test\(/ {gsub(/hsl_host_test\(/,""); n=$1; s=""; inb=1;
                inb {for(i=1;i<=NF;i++) s=s" "$i}' tests/host/CMakeLists.txt)
 gate "G2 host tests" "$g2" "$built executables; $tests unit tests, $checks checks, $fails failures"
 
-# ---------- G3 запись ----------
+# ---------- G3 flashing ----------
 if [ $SKIP_FLASH -eq 0 ]; then
   if [ -z "$BIN" ]; then
     gate "G3 flash" FAIL "no image (-b)"
@@ -110,8 +110,8 @@ if [ $SKIP_FLASH -eq 0 ]; then
   fi
 fi
 
-# ---------- G4, G5 на плате ----------
-pytest_gate() {   # $1 имя, $2 маркеры, $3 файл
+# ---------- G4, G5 on the board ----------
+pytest_gate() {   # $1 name, $2 markers, $3 file
   "$PY" -m pytest tests/board -m "$2" ${PORT:+--port "$PORT"} -p no:cacheprovider \
     --bench "$BENCH" --noise-log "$REP/noise_$3.txt" \
     --junitxml="$REP/$3.xml" -rs >"$REP/$3.log" 2>&1
@@ -129,13 +129,13 @@ if [ $SKIP_BOARD -eq 0 ]; then
   fi
 fi
 
-# ---------- шумовые предупреждения (профиль стенда) ----------
+# ---------- noise warnings (bench profile) ----------
 NOISE_N=0
 if ls "$REP"/noise_*.txt >/dev/null 2>&1; then
   NOISE_N=$(cat "$REP"/noise_*.txt | grep -c .)
 fi
 
-# ---------- отчёт ----------
+# ---------- report ----------
 {
   echo "# Gate report (Linux, $(hostname)): HSL-TMP H750 firmware $VERSION"
   echo

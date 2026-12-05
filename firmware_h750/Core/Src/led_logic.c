@@ -1,5 +1,5 @@
 /*
- * Логика индикации D2 (см. led_logic.h). Время — мс с переносом (uint32_t).
+ * D2 indication logic (see led_logic.h). Time in ms with wraparound (uint32_t).
  */
 #include "led_logic.h"
 
@@ -28,7 +28,7 @@ void led_set_mode(led_logic_t *l, int mode, uint32_t now)
   if (mode == LED_REQ_IDENT) {
     l->ident_t0 = now;
   } else {
-    l->anchor_t = now;          /* после IDENT/OFF пульс IDLE — через полный период */
+    l->anchor_t = now;          /* after IDENT/OFF the IDLE pulse comes after a full period */
   }
 }
 

@@ -1,6 +1,6 @@
-"""Этап 4 (0.10): SCPI, упрощённый набор. Старые команды проверяются тестами этапов 0–3.
+"""Stage 4 (0.10): SCPI, reduced set. Legacy commands are covered by the stage 0–3 tests.
 
-Команды без запроса ничего не отвечают; ошибки — только через :SYST:ERR?.
+Commands (not queries) return nothing; errors only through :SYST:ERR?.
 """
 import re
 import time
@@ -14,7 +14,7 @@ SCAN_DEFAULT = "(@101,102,103,104,105,106,201,301,302)"
 
 
 def send(dev, cmd):
-    """Команда без ответа: ответа быть не должно."""
+    """A command without a reply: there must be no reply."""
     lines = dev.query(cmd, quiet_s=0.2, total_s=0.6)
     assert lines == [], (cmd, lines)
 
@@ -85,9 +85,9 @@ def test_meas_waits_for_new_cycle(dev, clean, record_property):
     record_property("meas_101_106", line)
     assert len(v) == 6
     assert 0.499 <= v[5] <= 0.501                      # REF
-    assert 10.0 < v[4] < 45.0                          # T5 — комната
-    assert all(x == NAN for x in v[:4])                # T1..T4 свободны: OPEN -> 9.91E+37
-    assert 0.6 <= dt <= 2.5                            # NPLC 5: до двух циклов по ~0,67 с
+    assert 10.0 < v[4] < 45.0                          # T5 is the room
+    assert all(x == NAN for x in v[:4])                # T1..T4 free: OPEN -> 9.91E+37
+    assert 0.6 <= dt <= 2.5                            # NPLC 5: up to two cycles of ~0.67 s
     assert errors(dev) == []
 
 
@@ -96,7 +96,7 @@ def test_fetch_is_immediate(dev, clean):
     t0 = time.monotonic()
     line = dev.query1(":FETC?")
     assert time.monotonic() - t0 < 0.6
-    assert len(nums(line)) == 9                        # скан по умолчанию
+    assert len(nums(line)) == 9                        # default scan
     st = dev.query1(":FETC:STAT? (@101,105,106)")
     assert st == "OPEN,OK,OK", st
     raw = nums(dev.query1(":FETC:RAW? (@106,201)"))
@@ -137,8 +137,8 @@ def test_onewire_list_and_map(dev, clean):
     t = nums(dev.query1(":MEAS? (@201)", total_s=10.0))[0]
     assert 5.0 < t < 45.0
     bad = rom[:-2] + ("00" if rom[-2:] != "00" else "01")
-    send(dev, f":SENS:OWIR:MAP 202,{bad}")              # CRC ROM не сходится
-    send(dev, f":SENS:OWIR:MAP 203,{rom}")              # тот же ROM на втором канале
+    send(dev, f":SENS:OWIR:MAP 202,{bad}")              # ROM CRC mismatch
+    send(dev, f":SENS:OWIR:MAP 203,{rom}")              # the same ROM on a second channel
     assert errors(dev) == [-224, -221]
     send(dev, ":SENS:OWIR:MAP 201,NONE")
     assert dev.query1(":SENS:OWIR:MAP? 201") == "201:NONE"

@@ -121,7 +121,7 @@ if ($ok) {
 }
 $hostChecks = ""
 $ut = 0; $uc = 0; $uf = 0
-# ctest печатает вывод каждого теста дважды (ход и сводка ошибок): берём строки с префиксом "N: "
+# ctest prints each test's output twice (progress and failure summary): take the lines with the "N: " prefix
 foreach ($m in [regex]::Matches((Get-Content $log -Raw), "(?m)^\d+: (\d+) tests, (\d+) checks, (\d+) failures")) {
   $ut += [int]$m.Groups[1].Value; $uc += [int]$m.Groups[2].Value; $uf += [int]$m.Groups[3].Value
 }
@@ -173,7 +173,7 @@ function Invoke-Board([string]$gate, [string]$marker) {
         $script:deferred += "$($tc.name): $msg"
       }
     }
-    # Измеренные величины, записанные тестами через record_property
+    # Measured values recorded by the tests via record_property
     foreach ($pr in @($x.SelectNodes("//testcase/properties/property"))) {
       $script:measured += "$($pr.name) = $($pr.value)"
     }
